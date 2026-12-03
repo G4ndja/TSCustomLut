@@ -14,7 +14,7 @@ namespace TSCustomLut
         private readonly Action _onChanged;
         private readonly Action _onReloadLuts;
 
-        private Rect _windowRect = new Rect(40f, 60f, 380f, 620f);
+        private Rect _windowRect = new Rect(40f, 50f, 380f, 700f);
         private Vector2 _lutScroll;
         private bool _stylesReady;
 
@@ -143,13 +143,48 @@ namespace TSCustomLut
             GUILayout.BeginHorizontal();
             changed |= DrawTonemapButton("Vanilla", TonemapperMode.Vanilla);
             changed |= DrawTonemapButton("AgX", TonemapperMode.AgXBase);
-            changed |= DrawTonemapButton("AgX Punchy", TonemapperMode.AgXPunchy);
             GUILayout.EndHorizontal();
 
             GUILayout.BeginHorizontal();
+            changed |= DrawTonemapButton("AgX Punchy", TonemapperMode.AgXPunchy);
             changed |= DrawTonemapButton("ACES Filmic", TonemapperMode.ACESFilmic);
-            changed |= DrawTonemapButton("PBR Neutral", TonemapperMode.PBRNeutral);
             GUILayout.EndHorizontal();
+            GUILayout.EndVertical();
+
+            GUILayout.Space(6f);
+
+            // Auto & Local Exposure section
+            GUILayout.BeginVertical(_cardStyle);
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button(
+                _state.AutoExposureEnabled ? T("Auto Exposure: ON", "Автоэкспозиция: ВКЛ") : T("Auto Exposure: OFF", "Автоэкспозиция: ВЫКЛ"),
+                _state.AutoExposureEnabled ? _btnSelectedStyle : _btnStyle, GUILayout.Height(24f)))
+            {
+                _state.AutoExposureEnabled = !_state.AutoExposureEnabled;
+                changed = true;
+            }
+            if (GUILayout.Button(
+                _state.LocalExposureEnabled ? T("Local Exposure: ON", "Лок. экспозиция: ВКЛ") : T("Local Exposure: OFF", "Лок. экспозиция: ВЫКЛ"),
+                _state.LocalExposureEnabled ? _btnSelectedStyle : _btnStyle, GUILayout.Height(24f)))
+            {
+                _state.LocalExposureEnabled = !_state.LocalExposureEnabled;
+                changed = true;
+            }
+            GUILayout.EndHorizontal();
+
+            if (_state.AutoExposureEnabled)
+            {
+                GUILayout.Space(3f);
+                changed |= DrawSlider(T("Adapt Speed", "Скорость адапт."), ref _state.AutoExposureSpeed, 0.3f, 6f, "0.0");
+                changed |= DrawSlider(T("Min EV", "Мин. EV"), ref _state.AutoExposureMinEv, -3f, 0f, "+0.0;-0.0;0.0");
+                changed |= DrawSlider(T("Max EV", "Макс. EV"), ref _state.AutoExposureMaxEv, 0f, 3f, "+0.0;-0.0;0.0");
+            }
+            if (_state.LocalExposureEnabled)
+            {
+                GUILayout.Space(3f);
+                changed |= DrawSlider(T("Shadow Lift", "Подъём теней"), ref _state.LocalShadowLift, 0f, 1f, "P0");
+                changed |= DrawSlider(T("Highlight Comp.", "Сжатие светов"), ref _state.LocalHighlightCompress, 0f, 1f, "P0");
+            }
             GUILayout.EndVertical();
 
             GUILayout.Space(6f);

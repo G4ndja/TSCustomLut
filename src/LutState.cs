@@ -1,5 +1,3 @@
-using System;
-
 namespace TSCustomLut
 {
     internal enum TonemapperMode
@@ -7,8 +5,7 @@ namespace TSCustomLut
         Vanilla = 0,
         AgXBase = 1,
         AgXPunchy = 2,
-        ACESFilmic = 3,
-        PBRNeutral = 4
+        ACESFilmic = 3
     }
 
     internal sealed class LutState
@@ -27,6 +24,15 @@ namespace TSCustomLut
         public float Saturation = 1.0f;
         public float Gamma = 1.0f;
 
+        public bool AutoExposureEnabled = false;
+        public float AutoExposureSpeed = 2.0f;
+        public float AutoExposureMinEv = -1.2f;
+        public float AutoExposureMaxEv = 1.5f;
+
+        public bool LocalExposureEnabled = false;
+        public float LocalShadowLift = 0.45f;
+        public float LocalHighlightCompress = 0.35f;
+
         public bool SplitScreen = false;
         public float SplitPosition = 0.5f;
         public bool BeforeHold = false;
@@ -42,6 +48,11 @@ namespace TSCustomLut
             Saturation = 1.0f;
             Gamma = 1.0f;
             LutIntensity = 1.0f;
+            AutoExposureSpeed = 2.0f;
+            AutoExposureMinEv = -1.2f;
+            AutoExposureMaxEv = 1.5f;
+            LocalShadowLift = 0.45f;
+            LocalHighlightCompress = 0.35f;
         }
     }
 }

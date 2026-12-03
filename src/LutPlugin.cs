@@ -11,7 +11,7 @@ namespace TSCustomLut
     {
         public const string PluginGuid = "com.g4ndja.tscustomlut";
         public const string PluginName = "TSCustomLut";
-        public const string PluginVersion = "0.1.0";
+        public const string PluginVersion = "0.2.0";
 
         private ConfigEntry<KeyCode> _toggleKey;
         private ConfigEntry<bool> _cfgEnabled;
@@ -25,6 +25,13 @@ namespace TSCustomLut
         private ConfigEntry<float> _cfgContrast;
         private ConfigEntry<float> _cfgSaturation;
         private ConfigEntry<float> _cfgGamma;
+        private ConfigEntry<bool> _cfgAutoExp;
+        private ConfigEntry<float> _cfgAutoExpSpeed;
+        private ConfigEntry<float> _cfgAutoExpMinEv;
+        private ConfigEntry<float> _cfgAutoExpMaxEv;
+        private ConfigEntry<bool> _cfgLocalExp;
+        private ConfigEntry<float> _cfgLocalShadowLift;
+        private ConfigEntry<float> _cfgLocalHighlightCompress;
         private ConfigEntry<string> _cfgLanguage;
 
         private LutState _state;
@@ -58,7 +65,7 @@ namespace TSCustomLut
             _cfgLanguage = Config.Bind("General", "Language", "EN", "UI language (EN or RU).");
             _cfgEnabled = Config.Bind("Grading", "Enabled", true, "Enable custom tonemapping and 3D LUT color grading.");
             _cfgOverrideVanilla = Config.Bind("Grading", "OverrideVanillaGrading", true, "Neutralize TaleSpire's built-in ColorGrading when using a custom HDR tonemapper.");
-            _cfgTonemapper = Config.Bind("Grading", "Tonemapper", TonemapperMode.AgXBase, "HDR tonemapper (Vanilla, AgXBase, AgXPunchy, ACESFilmic, PBRNeutral).");
+            _cfgTonemapper = Config.Bind("Grading", "Tonemapper", TonemapperMode.AgXBase, "HDR tonemapper (Vanilla, AgXBase, AgXPunchy, ACESFilmic).");
             _cfgLutName = Config.Bind("Grading", "SelectedLut", "None", "Name of the active 3D LUT.");
             _cfgLutIntensity = Config.Bind("Grading", "LutIntensity", 1.0f, "3D LUT blend strength (0..1).");
             _cfgExposure = Config.Bind("Grading", "Exposure", 0.0f, "Exposure adjustment in EV stops.");
@@ -67,13 +74,20 @@ namespace TSCustomLut
             _cfgContrast = Config.Bind("Grading", "Contrast", 1.0f, "Contrast multiplier.");
             _cfgSaturation = Config.Bind("Grading", "Saturation", 1.0f, "Saturation multiplier.");
             _cfgGamma = Config.Bind("Grading", "Gamma", 1.0f, "Gamma correction.");
+            _cfgAutoExp = Config.Bind("Exposure", "AutoExposure", false, "Enable GPU eye adaptation (auto exposure).");
+            _cfgAutoExpSpeed = Config.Bind("Exposure", "AutoExposureSpeed", 2.0f, "Eye adaptation speed.");
+            _cfgAutoExpMinEv = Config.Bind("Exposure", "AutoExposureMinEv", -1.2f, "Minimum auto exposure EV offset.");
+            _cfgAutoExpMaxEv = Config.Bind("Exposure", "AutoExposureMaxEv", 1.5f, "Maximum auto exposure EV offset.");
+            _cfgLocalExp = Config.Bind("Exposure", "LocalExposure", false, "Enable local exposure (shadow lift / highlight compression).");
+            _cfgLocalShadowLift = Config.Bind("Exposure", "LocalShadowLift", 0.45f, "Local shadow lift strength (0..1).");
+            _cfgLocalHighlightCompress = Config.Bind("Exposure", "LocalHighlightCompress", 0.35f, "Local highlight compression strength (0..1).");
         }
 
         private LutState LoadStateFromConfig() => new LutState
         {
             Enabled = _cfgEnabled.Value,
             OverrideVanillaGrading = _cfgOverrideVanilla.Value,
-            Tonemapper = _cfgTonemapper.Value,
+            Tonemapper = Enum.IsDefined(typeof(TonemapperMode), _cfgTonemapper.Value) ? _cfgTonemapper.Value : TonemapperMode.AgXBase,
             SelectedLutName = _cfgLutName.Value ?? "None",
             LutIntensity = Mathf.Clamp01(_cfgLutIntensity.Value),
             Exposure = Mathf.Clamp(_cfgExposure.Value, -2.5f, 2.5f),
@@ -82,6 +96,13 @@ namespace TSCustomLut
             Contrast = Mathf.Clamp(_cfgContrast.Value, 0.5f, 1.8f),
             Saturation = Mathf.Clamp(_cfgSaturation.Value, 0f, 2f),
             Gamma = Mathf.Clamp(_cfgGamma.Value, 0.5f, 1.8f),
+            AutoExposureEnabled = _cfgAutoExp.Value,
+            AutoExposureSpeed = Mathf.Clamp(_cfgAutoExpSpeed.Value, 0.3f, 6f),
+            AutoExposureMinEv = Mathf.Clamp(_cfgAutoExpMinEv.Value, -3f, 0f),
+            AutoExposureMaxEv = Mathf.Clamp(_cfgAutoExpMaxEv.Value, 0f, 3f),
+            LocalExposureEnabled = _cfgLocalExp.Value,
+            LocalShadowLift = Mathf.Clamp01(_cfgLocalShadowLift.Value),
+            LocalHighlightCompress = Mathf.Clamp01(_cfgLocalHighlightCompress.Value),
             Language = string.Equals(_cfgLanguage.Value, "RU", StringComparison.OrdinalIgnoreCase) ? "RU" : "EN"
         };
 
@@ -99,6 +120,13 @@ namespace TSCustomLut
             _cfgContrast.Value = _state.Contrast;
             _cfgSaturation.Value = _state.Saturation;
             _cfgGamma.Value = _state.Gamma;
+            _cfgAutoExp.Value = _state.AutoExposureEnabled;
+            _cfgAutoExpSpeed.Value = _state.AutoExposureSpeed;
+            _cfgAutoExpMinEv.Value = _state.AutoExposureMinEv;
+            _cfgAutoExpMaxEv.Value = _state.AutoExposureMaxEv;
+            _cfgLocalExp.Value = _state.LocalExposureEnabled;
+            _cfgLocalShadowLift.Value = _state.LocalShadowLift;
+            _cfgLocalHighlightCompress.Value = _state.LocalHighlightCompress;
             _cfgLanguage.Value = _state.Language;
         }
 

@@ -6,51 +6,66 @@ Shader "Hidden/TSCustomLut/ColorGrading"
         _LutTex ("3D LUT", 3D) = "" {}
     }
 
+    CGINCLUDE
+    #include "UnityCG.cginc"
+
+    struct appdata
+    {
+        float4 vertex : POSITION;
+        float2 uv : TEXCOORD0;
+    };
+
+    struct v2f
+    {
+        float4 vertex : SV_POSITION;
+        float2 uv : TEXCOORD0;
+    };
+
+    v2f vert(appdata v)
+    {
+        v2f o;
+        o.vertex = UnityObjectToClipPos(v.vertex);
+        o.uv = v.uv;
+        return o;
+    }
+
+    sampler2D _MainTex;
+    float4 _MainTex_TexelSize;
+    ENDCG
+
     SubShader
     {
         Cull Off ZWrite Off ZTest Always
 
+        // Pass 0: Main Color Grading + Local Exposure + Auto Exposure + HDR Tonemapping + 3D LUT
         Pass
         {
             CGPROGRAM
             #pragma vertex vert
             #pragma fragment frag
             #pragma target 3.0
-            #include "UnityCG.cginc"
 
-            struct appdata
-            {
-                float4 vertex : POSITION;
-                float2 uv : TEXCOORD0;
-            };
-
-            struct v2f
-            {
-                float4 vertex : SV_POSITION;
-                float2 uv : TEXCOORD0;
-            };
-
-            sampler2D _MainTex;
             sampler3D _LutTex;
+            sampler2D _LocalLumaTex;
+            sampler2D _AdaptedLumaTex;
 
-            int _Tonemapper;      // 0=None, 1=AgX Base, 2=AgX Punchy, 3=ACES Filmic, 4=Khronos PBR Neutral
-            float _Exposure;      // EV stops
-            float _Temperature;   // -1..1
-            float _Tint;          // -1..1
-            float _Contrast;      // 0.5..2.0
-            float _Saturation;    // 0.0..2.0
-            float _Gamma;         // 0.5..2.0
-            float _LutSize;       // 0 = disabled, else e.g. 17, 32, 33, 64
-            float _LutIntensity;  // 0..1
-            float _SplitPos;      // <0 = disabled, 0..1 = split X
+            int _Tonemapper;           // 0=Vanilla, 1=AgX Base, 2=AgX Punchy, 3=ACES Filmic
+            float _Exposure;           // EV stops
+            float _Temperature;        // -1..1
+            float _Tint;               // -1..1
+            float _Contrast;           // 0.5..2.0
+            float _Saturation;         // 0.0..2.0
+            float _Gamma;              // 0.5..2.0
+            float _LutSize;            // 0 = disabled
+            float _LutIntensity;       // 0..1
+            float _SplitPos;           // <0 = disabled, 0..1 = split X
 
-            v2f vert(appdata v)
-            {
-                v2f o;
-                o.vertex = UnityObjectToClipPos(v.vertex);
-                o.uv = v.uv;
-                return o;
-            }
+            float _AutoExposureEnabled;
+            float _AutoExposureMinEv;
+            float _AutoExposureMaxEv;
+            float _LocalExposureEnabled;
+            float _LocalShadowLift;
+            float _LocalHighlightCompress;
 
             float3 LinearToSRGBCustom(float3 c)
             {
@@ -113,7 +128,6 @@ Shader "Hidden/TSCustomLut/ColorGrading"
 
                 val = mul(agxMatInv, val);
                 val = saturate(val);
-                // AgX outputs encoded ~gamma 2.2; convert to linear for pipeline consistency
                 return pow(val, 2.2);
             }
 
@@ -144,28 +158,6 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                 return saturate(color);
             }
 
-            // --- Khronos PBR Neutral ---
-            float3 TonemapPBRNeutral(float3 color)
-            {
-                color = max(color, 0.0);
-                const float startCompression = 0.8 - 0.04;
-                const float desaturation = 0.15;
-
-                float x = min(color.r, min(color.g, color.b));
-                float offset = x < 0.08 ? x - 6.25 * x * x : 0.04;
-                color -= offset;
-
-                float peak = max(color.r, max(color.g, color.b));
-                if (peak < startCompression) return color;
-
-                const float d = 1.0 - startCompression;
-                float newPeak = 1.0 - d * d / (peak + d - startCompression);
-                color *= newPeak / peak;
-
-                float g = 1.0 - 1.0 / (desaturation * (peak - newPeak) + 1.0);
-                return lerp(color, newPeak.xxx, g);
-            }
-
             float3 ApplyWhiteBalance(float3 c, float temp, float tint)
             {
                 float3 wb = float3(
@@ -179,7 +171,6 @@ Shader "Hidden/TSCustomLut/ColorGrading"
             fixed4 frag(v2f i) : SV_Target
             {
                 float4 src = tex2D(_MainTex, i.uv);
-                float3 raw = src.rgb;
 
                 if (_SplitPos >= 0.0)
                 {
@@ -189,10 +180,30 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                         return src;
                 }
 
-                float3 col = raw;
+                float3 col = max(src.rgb, 0.0);
 
-                // 1. Exposure & White Balance in Linear space
-                col *= exp2(_Exposure);
+                // 1. Auto Exposure (Eye Adaptation) + Local Exposure in Linear HDR
+                float totalEv = _Exposure;
+                float adaptedLogLuma = tex2D(_AdaptedLumaTex, float2(0.5, 0.5)).r;
+
+                if (_AutoExposureEnabled > 0.5)
+                {
+                    // Target mid-gray ~0.18 in linear => log2(0.18) = -2.4739
+                    float autoEv = clamp(-2.4739 - adaptedLogLuma, _AutoExposureMinEv, _AutoExposureMaxEv);
+                    totalEv += autoEv;
+                }
+
+                if (_LocalExposureEnabled > 0.5)
+                {
+                    float localLogLuma = tex2D(_LocalLumaTex, i.uv).r;
+                    float diff = localLogLuma - adaptedLogLuma;
+                    if (diff < 0.0)
+                        totalEv += clamp(-diff * _LocalShadowLift * 0.65, 0.0, 1.8);
+                    else
+                        totalEv -= clamp(diff * _LocalHighlightCompress * 0.60, 0.0, 1.8);
+                }
+
+                col *= exp2(totalEv);
                 col = ApplyWhiteBalance(col, _Temperature, _Tint);
 
                 // 2. HDR Tonemapping
@@ -202,8 +213,6 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                     col = TonemapAgX(col, true);
                 else if (_Tonemapper == 3)
                     col = TonemapACES(col);
-                else if (_Tonemapper == 4)
-                    col = TonemapPBRNeutral(col);
 
                 // 3. Contrast, Saturation, Gamma
                 float3 srgb = LinearToSRGBCustom(col);
@@ -224,6 +233,77 @@ Shader "Hidden/TSCustomLut/ColorGrading"
 
                 col = SRGBToLinearCustom(srgb);
                 return float4(col, src.a);
+            }
+            ENDCG
+        }
+
+        // Pass 1: Downsample to Log2 Luminance
+        Pass
+        {
+            CGPROGRAM
+            #pragma vertex vert
+            #pragma fragment fragLogLuma
+            #pragma target 3.0
+
+            float4 fragLogLuma(v2f i) : SV_Target
+            {
+                float3 c = max(tex2D(_MainTex, i.uv).rgb, 0.0);
+                float luma = dot(c, float3(0.2126, 0.7152, 0.0722));
+                float logLuma = clamp(log2(max(luma, 1e-4)), -10.0, 6.0);
+                return float4(logLuma, logLuma, logLuma, 1.0);
+            }
+            ENDCG
+        }
+
+        // Pass 2: Separable 9-tap Gaussian Blur
+        Pass
+        {
+            CGPROGRAM
+            #pragma vertex vert
+            #pragma fragment fragBlur
+            #pragma target 3.0
+
+            float4 _BlurDir;
+
+            float4 fragBlur(v2f i) : SV_Target
+            {
+                float2 stepUv = _BlurDir.xy * _MainTex_TexelSize.xy;
+                float sum = tex2D(_MainTex, i.uv).r * 0.227027;
+                sum += (tex2D(_MainTex, i.uv + stepUv * 1.384615).r + tex2D(_MainTex, i.uv - stepUv * 1.384615).r) * 0.316216;
+                sum += (tex2D(_MainTex, i.uv + stepUv * 3.230769).r + tex2D(_MainTex, i.uv - stepUv * 3.230769).r) * 0.070270;
+                return float4(sum, sum, sum, 1.0);
+            }
+            ENDCG
+        }
+
+        // Pass 3: 1x1 Temporal Eye Adaptation
+        Pass
+        {
+            CGPROGRAM
+            #pragma vertex vert
+            #pragma fragment fragAdapt
+            #pragma target 3.0
+
+            sampler2D _PrevAdaptedTex;
+            float _AdaptFactor;
+
+            float4 fragAdapt(v2f i) : SV_Target
+            {
+                // Average 4x4 grid across the blurred log-luma map
+                float avg = 0.0;
+                for (int y = 0; y < 4; y++)
+                {
+                    for (int x = 0; x < 4; x++)
+                    {
+                        float2 uv = float2((x + 0.5) * 0.25, (y + 0.5) * 0.25);
+                        avg += tex2D(_MainTex, uv).r;
+                    }
+                }
+                avg *= 0.0625;
+
+                float prev = tex2D(_PrevAdaptedTex, float2(0.5, 0.5)).r;
+                float adapted = lerp(prev, avg, saturate(_AdaptFactor));
+                return float4(adapted, adapted, adapted, 1.0);
             }
             ENDCG
         }

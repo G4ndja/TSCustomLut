@@ -26,13 +26,33 @@ namespace TSCustomLut
         private static readonly int IdLutSize = Shader.PropertyToID("_LutSize");
         private static readonly int IdLutIntensity = Shader.PropertyToID("_LutIntensity");
         private static readonly int IdSplitPos = Shader.PropertyToID("_SplitPos");
+
+        private static readonly int IdAutoExpEnabled = Shader.PropertyToID("_AutoExposureEnabled");
+        private static readonly int IdAutoExpMinEv = Shader.PropertyToID("_AutoExposureMinEv");
+        private static readonly int IdAutoExpMaxEv = Shader.PropertyToID("_AutoExposureMaxEv");
+        private static readonly int IdLocalExpEnabled = Shader.PropertyToID("_LocalExposureEnabled");
+        private static readonly int IdLocalShadowLift = Shader.PropertyToID("_LocalShadowLift");
+        private static readonly int IdLocalHighlightCompress = Shader.PropertyToID("_LocalHighlightCompress");
+
+        private static readonly int IdBlurDir = Shader.PropertyToID("_BlurDir");
+        private static readonly int IdPrevAdaptedTex = Shader.PropertyToID("_PrevAdaptedTex");
+        private static readonly int IdAdaptFactor = Shader.PropertyToID("_AdaptFactor");
+        private static readonly int IdLocalLumaTex = Shader.PropertyToID("_LocalLumaTex");
+        private static readonly int IdAdaptedLumaTex = Shader.PropertyToID("_AdaptedLumaTex");
+
         private static readonly int IdTempRT = Shader.PropertyToID("_TSCustomLutTempRT");
+        private static readonly int IdLumaA = Shader.PropertyToID("_TSCustomLutLumaA");
+        private static readonly int IdLumaB = Shader.PropertyToID("_TSCustomLutLumaB");
 
         private readonly ManualLogSource _log;
         private AssetBundle _bundle;
         private Material _material;
         private CommandBuffer _cmd;
         private Camera _attachedCamera;
+
+        private RenderTexture _adaptedPrev;
+        private RenderTexture _adaptedCur;
+        private bool _adaptationSeeded;
 
         private GameObject _volumeGo;
         private PostProcessVolume _overrideVolume;
@@ -75,10 +95,56 @@ namespace TSCustomLut
                 }
 
                 _material = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
+
+                _adaptedPrev = new RenderTexture(1, 1, 0, RenderTextureFormat.RHalf)
+                {
+                    filterMode = FilterMode.Point,
+                    wrapMode = TextureWrapMode.Clamp,
+                    hideFlags = HideFlags.HideAndDontSave
+                };
+                _adaptedPrev.Create();
+
+                _adaptedCur = new RenderTexture(1, 1, 0, RenderTextureFormat.RHalf)
+                {
+                    filterMode = FilterMode.Point,
+                    wrapMode = TextureWrapMode.Clamp,
+                    hideFlags = HideFlags.HideAndDontSave
+                };
+                _adaptedCur.Create();
+
                 _cmd = new CommandBuffer { name = "TSCustomLut.ColorGrading" };
                 _cmd.GetTemporaryRT(IdTempRT, -1, -1, 0, FilterMode.Bilinear, RenderTextureFormat.DefaultHDR);
                 _cmd.Blit(BuiltinRenderTextureType.CameraTarget, IdTempRT);
+
+                // Downsampled blurred log-luminance for Local Exposure & Auto Exposure (128x72)
+                _cmd.GetTemporaryRT(IdLumaA, 128, 72, 0, FilterMode.Bilinear, RenderTextureFormat.RHalf);
+                _cmd.GetTemporaryRT(IdLumaB, 128, 72, 0, FilterMode.Bilinear, RenderTextureFormat.RHalf);
+
+                // Pass 1: Log2 Luminance
+                _cmd.Blit(IdTempRT, IdLumaA, _material, 1);
+
+                // Pass 2: Two wide separable Gaussian blur passes for smooth local neighborhood
+                _cmd.SetGlobalVector(IdBlurDir, new Vector4(1.5f, 0f, 0f, 0f));
+                _cmd.Blit(IdLumaA, IdLumaB, _material, 2);
+                _cmd.SetGlobalVector(IdBlurDir, new Vector4(0f, 1.5f, 0f, 0f));
+                _cmd.Blit(IdLumaB, IdLumaA, _material, 2);
+                _cmd.SetGlobalVector(IdBlurDir, new Vector4(3.0f, 0f, 0f, 0f));
+                _cmd.Blit(IdLumaA, IdLumaB, _material, 2);
+                _cmd.SetGlobalVector(IdBlurDir, new Vector4(0f, 3.0f, 0f, 0f));
+                _cmd.Blit(IdLumaB, IdLumaA, _material, 2);
+
+                // Pass 3: 1x1 temporal adaptation
+                _cmd.SetGlobalTexture(IdPrevAdaptedTex, _adaptedPrev);
+                _cmd.Blit(IdLumaA, _adaptedCur, _material, 3);
+                _cmd.Blit(_adaptedCur, _adaptedPrev);
+
+                // Pass 0: Main grading pass
+                _cmd.SetGlobalTexture(IdLocalLumaTex, IdLumaA);
+                _cmd.SetGlobalTexture(IdAdaptedLumaTex, _adaptedCur);
                 _cmd.Blit(IdTempRT, BuiltinRenderTextureType.CameraTarget, _material, 0);
+
+                _cmd.ReleaseTemporaryRT(IdLumaB);
+                _cmd.ReleaseTemporaryRT(IdLumaA);
                 _cmd.ReleaseTemporaryRT(IdTempRT);
             }
             catch (Exception ex)
@@ -123,7 +189,6 @@ namespace TSCustomLut
         {
             bool active = IsShaderReady && cam != null && state.Enabled && !state.BeforeHold;
 
-            // Keep override volume layer aligned with camera's PostProcessLayer mask
             if (_overrideVolume != null)
             {
                 bool overrideVanilla = active && state.OverrideVanillaGrading && state.Tonemapper != TonemapperMode.Vanilla;
@@ -154,7 +219,12 @@ namespace TSCustomLut
                 Detach();
                 _attachedCamera = cam;
                 _attachedCamera.AddCommandBuffer(HookEvent, _cmd);
+                _adaptationSeeded = false;
             }
+
+            float dt = Mathf.Clamp(Time.unscaledDeltaTime, 0.001f, 0.25f);
+            float adaptFactor = _adaptationSeeded ? (1f - Mathf.Exp(-dt * state.AutoExposureSpeed)) : 1f;
+            _adaptationSeeded = true;
 
             _material.SetInt(IdTonemapper, (int)state.Tonemapper);
             _material.SetFloat(IdExposure, state.Exposure);
@@ -164,6 +234,14 @@ namespace TSCustomLut
             _material.SetFloat(IdSaturation, state.Saturation);
             _material.SetFloat(IdGamma, state.Gamma);
             _material.SetFloat(IdSplitPos, state.SplitScreen ? state.SplitPosition : -1f);
+
+            _material.SetFloat(IdAutoExpEnabled, state.AutoExposureEnabled ? 1f : 0f);
+            _material.SetFloat(IdAutoExpMinEv, state.AutoExposureMinEv);
+            _material.SetFloat(IdAutoExpMaxEv, state.AutoExposureMaxEv);
+            _material.SetFloat(IdLocalExpEnabled, state.LocalExposureEnabled ? 1f : 0f);
+            _material.SetFloat(IdLocalShadowLift, state.LocalShadowLift);
+            _material.SetFloat(IdLocalHighlightCompress, state.LocalHighlightCompress);
+            _material.SetFloat(IdAdaptFactor, adaptFactor);
 
             if (activeLut != null && activeLut.Texture != null && activeLut.Size > 1)
             {
@@ -200,6 +278,8 @@ namespace TSCustomLut
         {
             Detach();
             if (_cmd != null) { _cmd.Dispose(); _cmd = null; }
+            if (_adaptedPrev != null) { _adaptedPrev.Release(); Object.Destroy(_adaptedPrev); _adaptedPrev = null; }
+            if (_adaptedCur != null) { _adaptedCur.Release(); Object.Destroy(_adaptedCur); _adaptedCur = null; }
             if (_material != null) { Object.Destroy(_material); _material = null; }
             if (_bundle != null) { _bundle.Unload(true); _bundle = null; }
             if (_overrideProfile != null) { Object.Destroy(_overrideProfile); _overrideProfile = null; }
