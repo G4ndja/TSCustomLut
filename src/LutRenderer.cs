@@ -20,7 +20,8 @@ namespace TSCustomLut
     {
         public override bool IsEnabledAndSupported(PostProcessRenderContext context)
         {
-            return enabled.value && LutRenderer.ActiveInstance != null && LutRenderer.ActiveInstance.IsReadyForPPv2;
+            var r = LutRenderer.ActiveInstance;
+            return enabled.value && r != null && r.IsReadyForPPv2 && context.camera == r.TargetCamera;
         }
     }
 
@@ -29,12 +30,12 @@ namespace TSCustomLut
         public override void Render(PostProcessRenderContext context)
         {
             var renderer = LutRenderer.ActiveInstance;
-            if (renderer == null || !renderer.IsReadyForPPv2)
+            if (renderer == null || !renderer.IsReadyForPPv2 || context.camera != renderer.TargetCamera)
             {
                 context.command.Blit(context.source, context.destination);
                 return;
             }
-            renderer.RenderIntoCommandBuffer(context.command, context.source, context.destination);
+            renderer.RenderIntoCommandBuffer(context.command, context.source, context.destination, context.width, context.height);
         }
     }
 
@@ -127,6 +128,7 @@ namespace TSCustomLut
 
         public bool IsShaderReady => _material != null;
         internal bool IsReadyForPPv2 => _material != null && _usingPPv2;
+        internal Camera TargetCamera => _cachedCamera;
 
         public LutRenderer(ManualLogSource log)
         {
@@ -189,7 +191,7 @@ namespace TSCustomLut
                 _fallbackCmdExposure = new CommandBuffer { name = "TSCustomLut.FallbackExposure" };
                 _fallbackCmdExposure.GetTemporaryRT(IdTempRT, -1, -1, 0, FilterMode.Bilinear, RenderTextureFormat.DefaultHDR);
                 _fallbackCmdExposure.Blit(BuiltinRenderTextureType.CameraTarget, IdTempRT);
-                AppendExposurePasses(_fallbackCmdExposure, IdTempRT);
+                AppendExposurePasses(_fallbackCmdExposure, IdTempRT, 128, 72);
                 _fallbackCmdExposure.Blit(IdTempRT, BuiltinRenderTextureType.CameraTarget, _material, 0);
                 _fallbackCmdExposure.ReleaseTemporaryRT(IdLumaB);
                 _fallbackCmdExposure.ReleaseTemporaryRT(IdLumaA);
@@ -217,10 +219,23 @@ namespace TSCustomLut
             return rt;
         }
 
-        private void AppendExposurePasses(CommandBuffer cmd, RenderTargetIdentifier source)
+        private void EnsureAdaptationRTs()
         {
-            cmd.GetTemporaryRT(IdLumaA, 128, 72, 0, FilterMode.Bilinear, RenderTextureFormat.RHalf);
-            cmd.GetTemporaryRT(IdLumaB, 128, 72, 0, FilterMode.Bilinear, RenderTextureFormat.RHalf);
+            bool needsCreate = _adaptedPrev == null || !_adaptedPrev.IsCreated() ||
+                               _adaptedCur == null || !_adaptedCur.IsCreated();
+            if (!needsCreate) return;
+
+            if (_adaptedPrev != null) { _adaptedPrev.Release(); Object.Destroy(_adaptedPrev); }
+            if (_adaptedCur != null) { _adaptedCur.Release(); Object.Destroy(_adaptedCur); }
+            _adaptedPrev = CreateClearedAdaptationRT();
+            _adaptedCur = CreateClearedAdaptationRT();
+            _adaptationSeeded = false;
+        }
+
+        private void AppendExposurePasses(CommandBuffer cmd, RenderTargetIdentifier source, int lumaW, int lumaH)
+        {
+            cmd.GetTemporaryRT(IdLumaA, lumaW, lumaH, 0, FilterMode.Bilinear, RenderTextureFormat.RHalf);
+            cmd.GetTemporaryRT(IdLumaB, lumaW, lumaH, 0, FilterMode.Bilinear, RenderTextureFormat.RHalf);
 
             // Pass 1: Log2 Luminance directly from Linear HDR source
             cmd.Blit(source, IdLumaA, _material, 1);
@@ -244,11 +259,13 @@ namespace TSCustomLut
             cmd.SetGlobalTexture(IdAdaptedLumaTex, _adaptedCur);
         }
 
-        internal void RenderIntoCommandBuffer(CommandBuffer cmd, RenderTargetIdentifier source, RenderTargetIdentifier destination)
+        internal void RenderIntoCommandBuffer(CommandBuffer cmd, RenderTargetIdentifier source, RenderTargetIdentifier destination, int width, int height)
         {
             if (_needExposurePasses)
             {
-                AppendExposurePasses(cmd, source);
+                int lumaW = 128;
+                int lumaH = width > 0 ? Mathf.Clamp(Mathf.RoundToInt(128f * height / width), 36, 128) : 72;
+                AppendExposurePasses(cmd, source, lumaW, lumaH);
                 cmd.Blit(source, destination, _material, 0);
                 cmd.ReleaseTemporaryRT(IdLumaB);
                 cmd.ReleaseTemporaryRT(IdLumaA);
@@ -371,6 +388,8 @@ namespace TSCustomLut
             }
 
             _needExposurePasses = state.AutoExposureEnabled || state.LocalExposureEnabled;
+            if (_needExposurePasses)
+                EnsureAdaptationRTs();
 
             if (ppv2Ready)
             {

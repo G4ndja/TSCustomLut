@@ -2,7 +2,10 @@ using System;
 using System.IO;
 using BepInEx;
 using BepInEx.Configuration;
+using TMPro;
 using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.UI;
 
 namespace TSCustomLut
 {
@@ -11,7 +14,7 @@ namespace TSCustomLut
     {
         public const string PluginGuid = "com.g4ndja.tscustomlut";
         public const string PluginName = "TSCustomLut";
-        public const string PluginVersion = "0.5.0";
+        public const string PluginVersion = "0.6.0";
 
         private const float ConfigSaveDebounceSeconds = 0.4f;
 
@@ -74,21 +77,21 @@ namespace TSCustomLut
             _cfgEnabled = Config.Bind("Grading", "Enabled", true, "Enable custom tonemapping and 3D LUT color grading.");
             _cfgTonemapper = Config.Bind("Grading", "Tonemapper", TonemapperMode.AgXBase, "HDR tonemapper (Vanilla, AgXBase, AgXPunchy, ACESFilmic).");
             _cfgLutName = Config.Bind("Grading", "SelectedLut", "None", "Name of the active 3D LUT.");
-            _cfgLutIntensity = Config.Bind("Grading", "LutIntensity", 1.0f, "3D LUT blend strength (0..1).");
-            _cfgExposure = Config.Bind("Grading", "Exposure", 0.0f, "Exposure adjustment in EV stops.");
-            _cfgTemperature = Config.Bind("Grading", "Temperature", 0.0f, "White balance temperature (-1..1).");
-            _cfgTint = Config.Bind("Grading", "Tint", 0.0f, "White balance tint (-1..1).");
-            _cfgContrast = Config.Bind("Grading", "Contrast", 1.0f, "Contrast multiplier.");
-            _cfgSaturation = Config.Bind("Grading", "Saturation", 1.0f, "Saturation multiplier.");
-            _cfgGamma = Config.Bind("Grading", "Gamma", 1.0f, "Gamma correction.");
+            _cfgLutIntensity = Config.Bind("Grading", "LutIntensity", 1.0f, new ConfigDescription("3D LUT blend strength.", new AcceptableValueRange<float>(0f, 1f)));
+            _cfgExposure = Config.Bind("Grading", "Exposure", 0.0f, new ConfigDescription("Exposure adjustment in EV stops.", new AcceptableValueRange<float>(-2.5f, 2.5f)));
+            _cfgTemperature = Config.Bind("Grading", "Temperature", 0.0f, new ConfigDescription("White balance temperature.", new AcceptableValueRange<float>(-1f, 1f)));
+            _cfgTint = Config.Bind("Grading", "Tint", 0.0f, new ConfigDescription("White balance tint.", new AcceptableValueRange<float>(-1f, 1f)));
+            _cfgContrast = Config.Bind("Grading", "Contrast", 1.0f, new ConfigDescription("Contrast multiplier.", new AcceptableValueRange<float>(0.5f, 1.8f)));
+            _cfgSaturation = Config.Bind("Grading", "Saturation", 1.0f, new ConfigDescription("Saturation multiplier.", new AcceptableValueRange<float>(0f, 2f)));
+            _cfgGamma = Config.Bind("Grading", "Gamma", 1.0f, new ConfigDescription("Gamma correction.", new AcceptableValueRange<float>(0.5f, 1.8f)));
             _cfgAutoExp = Config.Bind("Exposure", "AutoExposure", false, "Enable GPU eye adaptation (auto exposure).");
-            _cfgAutoExpSpeed = Config.Bind("Exposure", "AutoExposureSpeed", 2.0f, "Eye adaptation speed.");
-            _cfgAutoExpBias = Config.Bind("Exposure", "AutoExposureBias", 0.0f, "Auto exposure target brightness bias in EV (-1.5..1.5).");
-            _cfgAutoExpMinEv = Config.Bind("Exposure", "AutoExposureMinEv", -1.2f, "Minimum auto exposure EV offset.");
-            _cfgAutoExpMaxEv = Config.Bind("Exposure", "AutoExposureMaxEv", 0.65f, "Maximum auto exposure EV offset.");
+            _cfgAutoExpSpeed = Config.Bind("Exposure", "AutoExposureSpeed", 2.0f, new ConfigDescription("Eye adaptation speed.", new AcceptableValueRange<float>(0.3f, 6f)));
+            _cfgAutoExpBias = Config.Bind("Exposure", "AutoExposureBias", 0.0f, new ConfigDescription("Auto exposure target brightness bias (EV).", new AcceptableValueRange<float>(-1.5f, 1.5f)));
+            _cfgAutoExpMinEv = Config.Bind("Exposure", "AutoExposureMinEv", -1.2f, new ConfigDescription("Minimum auto exposure EV offset.", new AcceptableValueRange<float>(-3f, 0f)));
+            _cfgAutoExpMaxEv = Config.Bind("Exposure", "AutoExposureMaxEv", 0.65f, new ConfigDescription("Maximum auto exposure EV offset.", new AcceptableValueRange<float>(0f, 2f)));
             _cfgLocalExp = Config.Bind("Exposure", "LocalExposure", false, "Enable local exposure (shadow lift / highlight compression).");
-            _cfgLocalShadowLift = Config.Bind("Exposure", "LocalShadowLift", 0.40f, "Local shadow lift strength (0..1).");
-            _cfgLocalHighlightCompress = Config.Bind("Exposure", "LocalHighlightCompress", 0.35f, "Local highlight compression strength (0..1).");
+            _cfgLocalShadowLift = Config.Bind("Exposure", "LocalShadowLift", 0.40f, new ConfigDescription("Local shadow lift strength.", new AcceptableValueRange<float>(0f, 1f)));
+            _cfgLocalHighlightCompress = Config.Bind("Exposure", "LocalHighlightCompress", 0.35f, new ConfigDescription("Local highlight compression strength.", new AcceptableValueRange<float>(0f, 1f)));
         }
 
         private LutState LoadStateFromConfig() => new LutState
@@ -157,11 +160,23 @@ namespace TSCustomLut
 
         private void Update()
         {
-            if (Input.GetKeyDown(_toggleKey.Value))
+            if (Input.GetKeyDown(_toggleKey.Value) && !IsTypingInUi())
             {
                 _window.IsOpen = !_window.IsOpen;
                 useGUILayout = _window.IsOpen;
             }
+        }
+
+        private static bool IsTypingInUi()
+        {
+            var es = EventSystem.current;
+            if (es == null) return false;
+            var go = es.currentSelectedGameObject;
+            if (go == null) return false;
+            var tmp = go.GetComponent<TMP_InputField>();
+            if (tmp != null && tmp.isFocused) return true;
+            var ui = go.GetComponent<InputField>();
+            return ui != null && ui.isFocused;
         }
 
         private void LateUpdate()

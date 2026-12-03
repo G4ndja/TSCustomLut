@@ -227,7 +227,7 @@ namespace TSCustomLut
             {
                 var entry = entries[i];
                 bool selected = string.Equals(_state.SelectedLutName, entry.Name, StringComparison.OrdinalIgnoreCase);
-                string label = entry.Size > 0 ? $"{entry.Name}  ({entry.Size}³)" : T("None (No LUT)", "Нет (без LUT)");
+                string label = entry.Size > 0 ? entry.DisplayLabel : T("None (No LUT)", "Нет (без LUT)");
                 if (GUILayout.Button(label, selected ? _btnSelectedStyle : _btnStyle, GUILayout.Height(23f)))
                 {
                     _state.SelectedLutName = entry.Name;

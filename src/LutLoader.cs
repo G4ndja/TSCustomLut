@@ -11,6 +11,7 @@ namespace TSCustomLut
     internal sealed class LutEntry
     {
         public string Name;
+        public string DisplayLabel;
         public string FilePath;
         public bool IsBuiltIn;
         public int Size;
@@ -123,7 +124,7 @@ namespace TSCustomLut
                     Vector3 domMin = Vector3.zero;
                     Vector3 domMax = Vector3.one;
                     Texture3D tex = ext == ".cube"
-                        ? LoadCube(file, out int size, out domMin, out domMax)
+                        ? LoadCube(file, _log, out int size, out domMin, out domMax)
                         : LoadPngStrip(file, out size);
 
                     if (tex != null && size > 1)
@@ -131,6 +132,7 @@ namespace TSCustomLut
                         _entries.Add(new LutEntry
                         {
                             Name = name,
+                            DisplayLabel = $"{name}  ({size}³)",
                             FilePath = file,
                             IsBuiltIn = false,
                             Size = size,
@@ -164,6 +166,7 @@ namespace TSCustomLut
             _entries.Add(new LutEntry
             {
                 Name = name,
+                DisplayLabel = $"{name}  ({tex.width}³)",
                 IsBuiltIn = true,
                 Size = tex.width,
                 Texture = tex
@@ -200,7 +203,7 @@ namespace TSCustomLut
             return tex;
         }
 
-        private static Texture3D LoadCube(string path, out int size, out Vector3 domainMin, out Vector3 domainMax)
+        private static Texture3D LoadCube(string path, ManualLogSource log, out int size, out Vector3 domainMin, out Vector3 domainMax)
         {
             size = 0;
             int shaper1DSize = 0;
@@ -281,6 +284,8 @@ namespace TSCustomLut
 
             if (idx < colors.Length)
                 throw new InvalidDataException($"Incomplete .cube LUT (size={size}, read={idx}/{colors.Length}).");
+            if (skipped1D > 0)
+                log?.LogInfo($"Skipped leading {skipped1D}-entry 1D shaper table in '{Path.GetFileName(path)}'.");
 
             var tex = new Texture3D(size, size, size, TextureFormat.RGBAHalf, false)
             {
@@ -320,6 +325,24 @@ namespace TSCustomLut
                         {
                             int y = (size - 1) - g;
                             int rowStart = y * w + xOffset;
+                            int dstStart = (b * size + g) * size;
+                            for (int r = 0; r < size; r++)
+                                dst[dstStart + r] = src[rowStart + r];
+                        }
+                    }
+                }
+                else if (h == w * w && w >= 2 && w <= 64)
+                {
+                    // Vertical 2D LUT strip (e.g. 16x256, 32x1024)
+                    size = w;
+                    dst = new Color[size * size * size];
+                    for (int b = 0; b < size; b++)
+                    {
+                        int sliceTop = b * size;
+                        for (int g = 0; g < size; g++)
+                        {
+                            int y = (h - 1) - (sliceTop + g);
+                            int rowStart = y * w;
                             int dstStart = (b * size + g) * size;
                             for (int r = 0; r < size; r++)
                                 dst[dstStart + r] = src[rowStart + r];

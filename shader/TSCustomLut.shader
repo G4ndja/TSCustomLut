@@ -165,24 +165,28 @@ Shader "Hidden/TSCustomLut/ColorGrading"
 
             float3 ApplyWhiteBalance(float3 c, float temp, float tint)
             {
-                float3 wb = float3(
+                float3 wb = max(float3(
                     1.0 + temp * 0.20 + tint * 0.08,
                     1.0 - tint * 0.14,
                     1.0 - temp * 0.20 + tint * 0.08
-                );
-                return max(c * max(wb, 0.1), 0.0);
+                ), 0.1);
+                // Normalize by Rec.709 luminance so Temperature/Tint never shift exposure
+                float wbLuma = dot(wb, float3(0.2126, 0.7152, 0.0722));
+                wb /= max(wbLuma, 0.1);
+                return max(c * wb, 0.0);
             }
 
             fixed4 frag(v2f i) : SV_Target
             {
                 float4 src = tex2D(_MainTex, i.uv);
+                float atmoDelta = _AtmosphereExposure - 1.0;
 
                 if (_SplitPos >= 0.0)
                 {
-                    if (abs(i.uv.x - _SplitPos) < 0.0012)
+                    if (abs(i.uv.x - _SplitPos) < _MainTex_TexelSize.x * 1.25)
                         return float4(0.92, 0.96, 1.0, 1.0);
                     if (i.uv.x < _SplitPos)
-                        return src;
+                        return float4(max(src.rgb, 0.0) * exp2(atmoDelta), src.a);
                 }
 
                 float3 col = max(src.rgb, 0.0);
@@ -190,7 +194,6 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                 // 1. Auto Exposure (Mood-Preserving Eye Adaptation) + Atmosphere Exposure + Local Exposure in Linear HDR
                 // TaleSpire's Atmosphere Exposure defaults to 1.0; use (atmo - 1.0) so default 1.0 is neutral 0 EV
                 // while lowering it below 1.0 still gives dark nights and pitch-black dungeons.
-                float atmoDelta = _AtmosphereExposure - 1.0;
                 float totalEv = _Exposure + atmoDelta;
 
                 float adaptedLogLuma = -2.95;
