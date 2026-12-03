@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <AssemblyName>TSCustomLut</AssemblyName>
+    <RootNamespace>TSCustomLut</RootNamespace>
+    <Version>0.1.0</Version>
+    <DebugType>none</DebugType>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);MSB3277</MSBuildWarningsAsMessages>
+    <TaleSpireManagedDir Condition="'$(TaleSpireManagedDir)' == ''">$(MSBuildProgramFiles32)\Steam\steamapps\common\TaleSpire\TaleSpire_Data\Managed</TaleSpireManagedDir>
+    <GaleProfileDir Condition="'$(GaleProfileDir)' == ''">$(APPDATA)\com.kesomannen.gale\talespire\profiles\ModDevMain</GaleProfileDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="src/**/*.cs" />
+    <Reference Include="BepInEx" HintPath="$(GaleProfileDir)/BepInEx/core/BepInEx.dll" Private="false" />
+    <GameReference Include="Bouncyrock.TaleSpire.Runtime;Bouncyrock.TaleSpire.CommonTypes;Bouncyrock.TaleSpire.Homeless.Runtime;Bouncyrock.TaleSpire.BounceTools.Runtime;Bouncyrock.BouncePackage.Runtime;BounceCore;Unity.Postprocessing.Runtime;UnityEngine;UnityEngine.CoreModule;UnityEngine.AssetBundleModule;UnityEngine.ImageConversionModule;UnityEngine.IMGUIModule;UnityEngine.InputLegacyModule;UnityEngine.TextRenderingModule;UnityEngine.UI;Unity.TextMeshPro" />
+    <Reference Include="@(GameReference)" HintPath="$(TaleSpireManagedDir)/%(Identity).dll" Private="false" />
+    <EmbeddedResource Include="shader/tslut.bundle" LogicalName="TSCustomLut.Shader" />
+  </ItemGroup>
+</Project>

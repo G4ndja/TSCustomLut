@@ -1,0 +1,9 @@
+{
+  "name": "TSCustomLut",
+  "version_number": "0.1.0",
+  "website_url": "https://github.com/G4ndja/TSCustomLut",
+  "description": "Client-side HDR tonemapping (AgX, ACES, PBR Neutral) and custom 3D LUT (.cube / .png) color grading for TaleSpire.",
+  "dependencies": [
+    "BepInEx-BepInExPack_TaleSpire-5.4.2100"
+  ]
+}
