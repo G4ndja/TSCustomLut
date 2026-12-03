@@ -62,6 +62,7 @@ namespace TSCustomLut
         private static readonly int IdAutoExpEnabled = Shader.PropertyToID("_AutoExposureEnabled");
         private static readonly int IdAutoExpMinEv = Shader.PropertyToID("_AutoExposureMinEv");
         private static readonly int IdAutoExpMaxEv = Shader.PropertyToID("_AutoExposureMaxEv");
+        private static readonly int IdAutoExpBias = Shader.PropertyToID("_AutoExposureBias");
         private static readonly int IdLocalExpEnabled = Shader.PropertyToID("_LocalExposureEnabled");
         private static readonly int IdLocalShadowLift = Shader.PropertyToID("_LocalShadowLift");
         private static readonly int IdLocalHighlightCompress = Shader.PropertyToID("_LocalHighlightCompress");
@@ -211,7 +212,7 @@ namespace TSCustomLut
             rt.Create();
             var prev = RenderTexture.active;
             RenderTexture.active = rt;
-            GL.Clear(false, true, new Color(-2.4739f, -2.4739f, -2.4739f, 1f));
+            GL.Clear(false, true, new Color(-2.95f, -2.95f, -2.95f, 1f));
             RenderTexture.active = prev;
             return rt;
         }
@@ -396,11 +397,9 @@ namespace TSCustomLut
                 _adaptationSeeded = false;
 
             // When vanilla ColorGrading is disabled, forward TaleSpire's Atmosphere Exposure slider into our shader
-            // so dark nights and pitch-black dungeons work natively. When Vanilla tonemapper is selected, PPv2
-            // already applies it, so pass 0 (or 1.0 when AutoExposure is on so relative delta is 0).
-            float atmoEv = killVanilla
-                ? ReadAtmosphereExposure()
-                : (state.AutoExposureEnabled ? 1f : 0f);
+            // (shader subtracts TaleSpire's 1.0 default baseline so default = 0 EV, while < 1.0 darkens nights/dungeons).
+            // When Vanilla tonemapper is selected, PPv2 already applies it, so pass 1.0 (0 EV delta).
+            float atmoEv = killVanilla ? ReadAtmosphereExposure() : 1f;
 
             _material.SetInt(IdTonemapper, (int)state.Tonemapper);
             _material.SetFloat(IdExposure, state.Exposure);
@@ -415,6 +414,7 @@ namespace TSCustomLut
             _material.SetFloat(IdAutoExpEnabled, state.AutoExposureEnabled ? 1f : 0f);
             _material.SetFloat(IdAutoExpMinEv, state.AutoExposureMinEv);
             _material.SetFloat(IdAutoExpMaxEv, state.AutoExposureMaxEv);
+            _material.SetFloat(IdAutoExpBias, state.AutoExposureBias);
             _material.SetFloat(IdLocalExpEnabled, state.LocalExposureEnabled ? 1f : 0f);
             _material.SetFloat(IdLocalShadowLift, state.LocalShadowLift);
             _material.SetFloat(IdLocalHighlightCompress, state.LocalHighlightCompress);
@@ -438,9 +438,9 @@ namespace TSCustomLut
         private static float ReadAtmosphereExposure()
         {
             if (!AtmosphereManager.HasInstance || GetApplier == null || GetCurrentExposure == null)
-                return 0f;
+                return 1f;
             var applier = GetApplier(AtmosphereManager.Instance);
-            return applier != null ? GetCurrentExposure(applier) : 0f;
+            return applier != null ? GetCurrentExposure(applier) : 1f;
         }
 
         private void DetachFallback()

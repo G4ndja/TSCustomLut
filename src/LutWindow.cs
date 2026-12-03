@@ -78,7 +78,7 @@ namespace TSCustomLut
             // Dynamically adapt window height to expanded sections, capped to viewport height
             float desiredHeight = 648f;
             if (_state.SplitScreen) desiredHeight += 28f;
-            if (_state.AutoExposureEnabled) desiredHeight += 82f;
+            if (_state.AutoExposureEnabled) desiredHeight += 108f;
             if (_state.LocalExposureEnabled) desiredHeight += 58f;
             float maxHeight = Mathf.Max(320f, Screen.height - 60f);
             _windowRect.height = Mathf.Min(desiredHeight, maxHeight);
@@ -191,8 +191,9 @@ namespace TSCustomLut
             {
                 GUILayout.Space(3f);
                 changed |= DrawSlider(T("Adapt Speed", "Скорость адапт."), ref _state.AutoExposureSpeed, 0.3f, 6f, "0.0");
+                changed |= DrawSlider(T("Auto Bias (EV)", "Смещение авто"), ref _state.AutoExposureBias, -1.5f, 1.5f, "+0.0;-0.0;0.0");
                 changed |= DrawSlider(T("Min EV", "Мин. EV"), ref _state.AutoExposureMinEv, -3f, 0f, "+0.0;-0.0;0.0");
-                changed |= DrawSlider(T("Max EV", "Макс. EV"), ref _state.AutoExposureMaxEv, 0f, 3f, "+0.0;-0.0;0.0");
+                changed |= DrawSlider(T("Max EV", "Макс. EV"), ref _state.AutoExposureMaxEv, 0f, 2f, "+0.0;-0.0;0.0");
             }
             if (_state.LocalExposureEnabled)
             {

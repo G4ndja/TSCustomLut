@@ -11,7 +11,7 @@ namespace TSCustomLut
     {
         public const string PluginGuid = "com.g4ndja.tscustomlut";
         public const string PluginName = "TSCustomLut";
-        public const string PluginVersion = "0.4.0";
+        public const string PluginVersion = "0.5.0";
 
         private const float ConfigSaveDebounceSeconds = 0.4f;
 
@@ -28,6 +28,7 @@ namespace TSCustomLut
         private ConfigEntry<float> _cfgGamma;
         private ConfigEntry<bool> _cfgAutoExp;
         private ConfigEntry<float> _cfgAutoExpSpeed;
+        private ConfigEntry<float> _cfgAutoExpBias;
         private ConfigEntry<float> _cfgAutoExpMinEv;
         private ConfigEntry<float> _cfgAutoExpMaxEv;
         private ConfigEntry<bool> _cfgLocalExp;
@@ -82,10 +83,11 @@ namespace TSCustomLut
             _cfgGamma = Config.Bind("Grading", "Gamma", 1.0f, "Gamma correction.");
             _cfgAutoExp = Config.Bind("Exposure", "AutoExposure", false, "Enable GPU eye adaptation (auto exposure).");
             _cfgAutoExpSpeed = Config.Bind("Exposure", "AutoExposureSpeed", 2.0f, "Eye adaptation speed.");
+            _cfgAutoExpBias = Config.Bind("Exposure", "AutoExposureBias", 0.0f, "Auto exposure target brightness bias in EV (-1.5..1.5).");
             _cfgAutoExpMinEv = Config.Bind("Exposure", "AutoExposureMinEv", -1.2f, "Minimum auto exposure EV offset.");
-            _cfgAutoExpMaxEv = Config.Bind("Exposure", "AutoExposureMaxEv", 1.5f, "Maximum auto exposure EV offset.");
+            _cfgAutoExpMaxEv = Config.Bind("Exposure", "AutoExposureMaxEv", 0.65f, "Maximum auto exposure EV offset.");
             _cfgLocalExp = Config.Bind("Exposure", "LocalExposure", false, "Enable local exposure (shadow lift / highlight compression).");
-            _cfgLocalShadowLift = Config.Bind("Exposure", "LocalShadowLift", 0.45f, "Local shadow lift strength (0..1).");
+            _cfgLocalShadowLift = Config.Bind("Exposure", "LocalShadowLift", 0.40f, "Local shadow lift strength (0..1).");
             _cfgLocalHighlightCompress = Config.Bind("Exposure", "LocalHighlightCompress", 0.35f, "Local highlight compression strength (0..1).");
         }
 
@@ -103,8 +105,9 @@ namespace TSCustomLut
             Gamma = Mathf.Clamp(_cfgGamma.Value, 0.5f, 1.8f),
             AutoExposureEnabled = _cfgAutoExp.Value,
             AutoExposureSpeed = Mathf.Clamp(_cfgAutoExpSpeed.Value, 0.3f, 6f),
+            AutoExposureBias = Mathf.Clamp(_cfgAutoExpBias.Value, -1.5f, 1.5f),
             AutoExposureMinEv = Mathf.Clamp(_cfgAutoExpMinEv.Value, -3f, 0f),
-            AutoExposureMaxEv = Mathf.Clamp(_cfgAutoExpMaxEv.Value, 0f, 3f),
+            AutoExposureMaxEv = Mathf.Clamp(_cfgAutoExpMaxEv.Value, 0f, 2f),
             LocalExposureEnabled = _cfgLocalExp.Value,
             LocalShadowLift = Mathf.Clamp01(_cfgLocalShadowLift.Value),
             LocalHighlightCompress = Mathf.Clamp01(_cfgLocalHighlightCompress.Value),
@@ -126,6 +129,7 @@ namespace TSCustomLut
             _cfgGamma.Value = _state.Gamma;
             _cfgAutoExp.Value = _state.AutoExposureEnabled;
             _cfgAutoExpSpeed.Value = _state.AutoExposureSpeed;
+            _cfgAutoExpBias.Value = _state.AutoExposureBias;
             _cfgAutoExpMinEv.Value = _state.AutoExposureMinEv;
             _cfgAutoExpMaxEv.Value = _state.AutoExposureMaxEv;
             _cfgLocalExp.Value = _state.LocalExposureEnabled;

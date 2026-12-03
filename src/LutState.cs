@@ -25,11 +25,12 @@ namespace TSCustomLut
 
         public bool AutoExposureEnabled = false;
         public float AutoExposureSpeed = 2.0f;
+        public float AutoExposureBias = 0.0f;
         public float AutoExposureMinEv = -1.2f;
-        public float AutoExposureMaxEv = 1.5f;
+        public float AutoExposureMaxEv = 0.65f;
 
         public bool LocalExposureEnabled = false;
-        public float LocalShadowLift = 0.45f;
+        public float LocalShadowLift = 0.40f;
         public float LocalHighlightCompress = 0.35f;
 
         public bool SplitScreen = false;
@@ -48,9 +49,10 @@ namespace TSCustomLut
             Gamma = 1.0f;
             LutIntensity = 1.0f;
             AutoExposureSpeed = 2.0f;
+            AutoExposureBias = 0.0f;
             AutoExposureMinEv = -1.2f;
-            AutoExposureMaxEv = 1.5f;
-            LocalShadowLift = 0.45f;
+            AutoExposureMaxEv = 0.65f;
+            LocalShadowLift = 0.40f;
             LocalHighlightCompress = 0.35f;
         }
     }

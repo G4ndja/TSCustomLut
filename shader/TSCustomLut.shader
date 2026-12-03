@@ -66,6 +66,7 @@ Shader "Hidden/TSCustomLut/ColorGrading"
             float _AutoExposureEnabled;
             float _AutoExposureMinEv;
             float _AutoExposureMaxEv;
+            float _AutoExposureBias;
             float _LocalExposureEnabled;
             float _LocalShadowLift;
             float _LocalHighlightCompress;
@@ -186,36 +187,46 @@ Shader "Hidden/TSCustomLut/ColorGrading"
 
                 float3 col = max(src.rgb, 0.0);
 
-                // 1. Auto Exposure (Eye Adaptation) + Atmosphere Exposure + Local Exposure in Linear HDR
-                float totalEv = _Exposure;
+                // 1. Auto Exposure (Mood-Preserving Eye Adaptation) + Atmosphere Exposure + Local Exposure in Linear HDR
+                // TaleSpire's Atmosphere Exposure defaults to 1.0; use (atmo - 1.0) so default 1.0 is neutral 0 EV
+                // while lowering it below 1.0 still gives dark nights and pitch-black dungeons.
+                float atmoDelta = _AtmosphereExposure - 1.0;
+                float totalEv = _Exposure + atmoDelta;
+
+                float adaptedLogLuma = -2.95;
+                if (_AutoExposureEnabled > 0.5 || _LocalExposureEnabled > 0.5)
+                {
+                    adaptedLogLuma = tex2D(_AdaptedLumaTex, float2(0.5, 0.5)).r;
+                    if (!(adaptedLogLuma >= -12.0 && adaptedLogLuma <= 8.0))
+                        adaptedLogLuma = -2.95;
+                }
+
                 if (_AutoExposureEnabled > 0.5)
                 {
-                    float adaptedLogLuma = tex2D(_AdaptedLumaTex, float2(0.5, 0.5)).r;
-                    if (!(adaptedLogLuma >= -12.0 && adaptedLogLuma <= 8.0))
-                        adaptedLogLuma = -2.4739;
-
-                    // Target mid-gray ~0.18 in linear => log2(0.18) = -2.4739
-                    float autoEv = clamp(-2.4739 - adaptedLogLuma, _AutoExposureMinEv, _AutoExposureMaxEv);
-                    // Preserve GM Atmosphere Exposure changes relative to TaleSpire's 1.0 default
-                    totalEv += autoEv + (_AtmosphereExposure - 1.0);
-                }
-                else
-                {
-                    totalEv += _AtmosphereExposure;
+                    // Cinematic key (~0.13 linear => log2 = -2.95) with 60% partial adaptation so moody
+                    // rainy/overcast interiors are NOT blown out into bright midday daylight.
+                    float targetKey = -2.95 + _AutoExposureBias;
+                    float autoEv = clamp((targetKey - adaptedLogLuma) * 0.60, _AutoExposureMinEv, _AutoExposureMaxEv);
+                    totalEv += autoEv;
                 }
 
                 if (_LocalExposureEnabled > 0.5)
                 {
-                    float adaptedLogLuma = tex2D(_AdaptedLumaTex, float2(0.5, 0.5)).r;
-                    if (!(adaptedLogLuma >= -12.0 && adaptedLogLuma <= 8.0))
-                        adaptedLogLuma = -2.4739;
-
                     float localLogLuma = tex2D(_LocalLumaTex, i.uv).r;
                     float diff = localLogLuma - adaptedLogLuma;
                     if (diff < 0.0)
-                        totalEv += clamp(-diff * _LocalShadowLift * 0.65, 0.0, 1.8);
+                    {
+                        // Deadzone (-0.35 EV) + deep-black toe protection keeps overcast wood/interiors rich
+                        // while still lifting truly crushed deep shadows (under awnings, cliffs, dark corners).
+                        float shadowExcess = max(0.0, -diff - 0.35);
+                        float blackProtect = smoothstep(-9.0, -4.8, localLogLuma);
+                        totalEv += clamp(shadowExcess * _LocalShadowLift * 0.50 * blackProtect, 0.0, 1.15);
+                    }
                     else
-                        totalEv -= clamp(diff * _LocalHighlightCompress * 0.60, 0.0, 1.8);
+                    {
+                        float highExcess = max(0.0, diff - 0.25);
+                        totalEv -= clamp(highExcess * _LocalHighlightCompress * 0.55, 0.0, 1.4);
+                    }
                 }
 
                 col *= exp2(totalEv);
@@ -306,18 +317,28 @@ Shader "Hidden/TSCustomLut/ColorGrading"
 
             float4 fragAdapt(v2f i) : SV_Target
             {
-                float avg = 0.0;
+                // Center-weighted + slightly highlight-aware metering so fireplaces/torches in
+                // cozy interiors keep Auto Exposure from over-brightening dark wood & rain.
+                float weightedSum = 0.0;
+                float weightTotal = 0.0;
+                float peakLuma = -10.0;
+
                 for (int y = 0; y < 4; y++)
                 {
                     for (int x = 0; x < 4; x++)
                     {
                         float2 uv = float2((x + 0.5) * 0.25, (y + 0.5) * 0.25);
-                        avg += tex2D(_MainTex, uv).r;
+                        float sampleVal = tex2D(_MainTex, uv).r;
+                        float2 d = uv - 0.5;
+                        float centerW = 1.0 - 0.65 * dot(d, d);
+                        weightedSum += sampleVal * centerW;
+                        weightTotal += centerW;
+                        peakLuma = max(peakLuma, sampleVal);
                     }
                 }
-                avg *= 0.0625;
+                float avg = lerp(weightedSum / max(weightTotal, 1e-4), peakLuma, 0.15);
                 if (!(avg >= -12.0 && avg <= 8.0))
-                    avg = -2.4739;
+                    avg = -2.95;
 
                 float prev = tex2D(_PrevAdaptedTex, float2(0.5, 0.5)).r;
                 bool prevValid = (prev >= -12.0 && prev <= 8.0);
