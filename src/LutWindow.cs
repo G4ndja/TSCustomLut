@@ -14,9 +14,11 @@ namespace TSCustomLut
         private readonly Action _onChanged;
         private readonly Action _onReloadLuts;
 
-        private Rect _windowRect = new Rect(40f, 50f, 380f, 700f);
+        private Rect _windowRect = new Rect(40f, 50f, 385f, 640f);
+        private Vector2 _mainScroll;
         private Vector2 _lutScroll;
         private bool _stylesReady;
+        private bool _isOpen;
 
         private Texture2D _texBg;
         private Texture2D _texCard;
@@ -34,7 +36,16 @@ namespace TSCustomLut
         private GUIStyle _btnSelectedStyle;
         private GUIStyle _smallBtnStyle;
 
-        public bool IsOpen { get; set; }
+        public bool IsOpen
+        {
+            get => _isOpen;
+            set
+            {
+                _isOpen = value;
+                if (!_isOpen)
+                    _state.BeforeHold = false;
+            }
+        }
 
         public LutWindow(LutState state, LutLoader loader, Action onChanged, Action onReloadLuts)
         {
@@ -49,7 +60,11 @@ namespace TSCustomLut
 
         public void Draw()
         {
-            if (!IsOpen) return;
+            if (!_isOpen)
+            {
+                _state.BeforeHold = false;
+                return;
+            }
 
             if (Event.current.type == EventType.KeyDown && Event.current.keyCode == KeyCode.Escape)
             {
@@ -59,6 +74,14 @@ namespace TSCustomLut
             }
 
             EnsureStyles();
+
+            // Dynamically adapt window height to expanded sections, capped to viewport height
+            float desiredHeight = 610f;
+            if (_state.SplitScreen) desiredHeight += 28f;
+            if (_state.AutoExposureEnabled) desiredHeight += 82f;
+            if (_state.LocalExposureEnabled) desiredHeight += 58f;
+            float maxHeight = Mathf.Max(320f, Screen.height - 60f);
+            _windowRect.height = Mathf.Min(desiredHeight, maxHeight);
 
             _windowRect.x = Mathf.Clamp(_windowRect.x, 0f, Mathf.Max(0f, Screen.width - _windowRect.width));
             _windowRect.y = Mathf.Clamp(_windowRect.y, 0f, Mathf.Max(0f, Screen.height - _windowRect.height));
@@ -70,7 +93,7 @@ namespace TSCustomLut
         {
             bool changed = false;
 
-            // Header bar
+            // Header bar (pinned outside scroll view so drag & close always work)
             GUILayout.BeginHorizontal();
             GUILayout.Label("TSCustomLut", _headerStyle);
             GUILayout.FlexibleSpace();
@@ -87,6 +110,8 @@ namespace TSCustomLut
             GUILayout.EndHorizontal();
 
             GUILayout.Space(6f);
+
+            _mainScroll = GUILayout.BeginScrollView(_mainScroll);
 
             // Master toggles + Before/After
             GUILayout.BeginVertical(_cardStyle);
@@ -200,12 +225,12 @@ namespace TSCustomLut
             }
             if (GUILayout.Button(T("Folder", "Папка"), _smallBtnStyle, GUILayout.Height(20f)))
             {
-                try { Process.Start("explorer.exe", _loader.LutDirectory); } catch { }
+                try { Process.Start("explorer.exe", $"\"{_loader.LutDirectory}\""); } catch { }
             }
             GUILayout.EndHorizontal();
 
             GUILayout.Space(4f);
-            _lutScroll = GUILayout.BeginScrollView(_lutScroll, GUILayout.Height(130f));
+            _lutScroll = GUILayout.BeginScrollView(_lutScroll, GUILayout.Height(124f));
             var entries = _loader.Entries;
             for (int i = 0; i < entries.Count; i++)
             {
@@ -246,6 +271,8 @@ namespace TSCustomLut
             changed |= DrawSlider(T("Gamma", "Гамма"), ref _state.Gamma, 0.5f, 1.8f, "0.00");
             GUILayout.EndVertical();
 
+            GUILayout.EndScrollView();
+
             if (changed)
                 _onChanged?.Invoke();
 
@@ -266,7 +293,7 @@ namespace TSCustomLut
         private bool DrawSlider(string label, ref float value, float min, float max, string fmt)
         {
             GUILayout.BeginHorizontal();
-            GUILayout.Label(label, _labelStyle, GUILayout.Width(130f));
+            GUILayout.Label(label, _labelStyle, GUILayout.Width(126f));
             float next = GUILayout.HorizontalSlider(value, min, max);
             GUILayout.Label(next.ToString(fmt), _valueStyle, GUILayout.Width(48f));
             GUILayout.EndHorizontal();

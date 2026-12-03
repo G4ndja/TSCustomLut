@@ -1,11 +1,12 @@
 # TSCustomLut
 
-Client-side HDR tonemapping (**AgX**, **ACES Filmic**, **Khronos PBR Neutral**) and custom **3D LUT** (`.cube` / `.png`) color grading for TaleSpire.
+Client-side true HDR tonemapping (**AgX**, **AgX Punchy**, **ACES Filmic**), GPU **Auto/Local Exposure**, and custom **3D LUT** (`.cube` / `.png`) color grading for TaleSpire.
 
-Клиентский мод для HDR-тонемаппинга (**AgX**, **ACES Filmic**, **Khronos PBR Neutral**) и кастомных **3D LUT** (`.cube` / `.png`) в TaleSpire.
+Клиентский мод для честного HDR-тонемаппинга (**AgX**, **AgX Punchy**, **ACES Filmic**), GPU-адаптации / локальной экспозиции и кастомных **3D LUT** (`.cube` / `.png`) в TaleSpire.
 
 ## Features / Возможности
-- **HDR Tonemappers**: AgX Base, AgX Punchy, ACES Filmic, Khronos PBR Neutral, or Vanilla.
+- **True HDR Tonemappers**: AgX, AgX Punchy, ACES Filmic, or Vanilla — runs inside Post-Processing Stack v2 (`AfterStack`) directly on TaleSpire's linear HDR buffer.
+- **GPU Auto & Local Exposure**: Smooth eye adaptation and local shadow lift / highlight compression with zero CPU stalls.
 - **Custom 3D LUTs**: Drop `.cube` (17³–64³) or 2D strip `.png` LUTs into the `LUTs/` folder and click **Reload** without restarting the game.
 - **Built-in Looks**: Dark Fantasy, Warm Candlelight, Cold North, Cinematic Teal & Orange, Noir.
 - **Fine-Tuning & Comparison**: Exposure, Temperature, Tint, Contrast, Saturation, Gamma, LUT Intensity, **Hold: Before**, and **Split-Screen** comparison.

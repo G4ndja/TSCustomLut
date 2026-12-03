@@ -14,6 +14,8 @@ namespace TSCustomLut
         public string FilePath;
         public bool IsBuiltIn;
         public int Size;
+        public Vector3 DomainMin = Vector3.zero;
+        public Vector3 DomainMax = Vector3.one;
         public Texture3D Texture;
     }
 
@@ -44,7 +46,7 @@ namespace TSCustomLut
                 {
                     File.WriteAllText(readme,
                         "Drop custom 3D LUT files (.cube, 17/32/33/64) or 2D LUT strip PNGs (e.g. 256x16, 1024x32) here.\r\n" +
-                        "Then press 'Reload LUTs' in the TSCustomLut menu (F4).\r\n");
+                        "Then press 'Reload' in the TSCustomLut menu (F4).\r\n");
                 }
             }
             catch (Exception ex)
@@ -58,14 +60,12 @@ namespace TSCustomLut
             ClearTextures();
             _entries.Add(new LutEntry { Name = "None", IsBuiltIn = true, Size = 0, Texture = null });
 
-            // Built-in procedural 3D LUTs (16^3 — fast to generate, smooth trilinear hardware filtering)
             AddBuiltIn("[Built-in] Dark Fantasy", BuildProceduralLut(16, (r, g, b) =>
             {
                 float l = r * 0.2126f + g * 0.7152f + b * 0.0722f;
                 r = Mathf.Lerp(l, r, 0.85f);
                 g = Mathf.Lerp(l, g, 0.85f);
                 b = Mathf.Lerp(l, b, 0.90f);
-                // Cool shadows, slightly warm highlights, deeper blacks
                 r = Mathf.Pow(Mathf.Clamp01(r), 1.08f) * 1.02f;
                 g = Mathf.Pow(Mathf.Clamp01(g), 1.10f) * 0.99f;
                 b = Mathf.Pow(Mathf.Clamp01(b), 1.04f) * 1.04f + 0.015f * (1f - l);
@@ -120,7 +120,12 @@ namespace TSCustomLut
                 {
                     string ext = Path.GetExtension(file).ToLowerInvariant();
                     string name = Path.GetFileNameWithoutExtension(file);
-                    Texture3D tex = ext == ".cube" ? LoadCube(file, out int size) : LoadPngStrip(file, out size);
+                    Vector3 domMin = Vector3.zero;
+                    Vector3 domMax = Vector3.one;
+                    Texture3D tex = ext == ".cube"
+                        ? LoadCube(file, out int size, out domMin, out domMax)
+                        : LoadPngStrip(file, out size);
+
                     if (tex != null && size > 1)
                     {
                         _entries.Add(new LutEntry
@@ -129,6 +134,8 @@ namespace TSCustomLut
                             FilePath = file,
                             IsBuiltIn = false,
                             Size = size,
+                            DomainMin = domMin,
+                            DomainMax = domMax,
                             Texture = tex
                         });
                         _log?.LogInfo($"Loaded LUT '{name}' ({size}x{size}x{size}) from {Path.GetFileName(file)}");
@@ -193,12 +200,14 @@ namespace TSCustomLut
             return tex;
         }
 
-        private static Texture3D LoadCube(string path, out int size)
+        private static Texture3D LoadCube(string path, out int size, out Vector3 domainMin, out Vector3 domainMax)
         {
             size = 0;
-            Vector3 domainMin = Vector3.zero;
-            Vector3 domainMax = Vector3.one;
+            int shaper1DSize = 0;
+            domainMin = Vector3.zero;
+            domainMax = Vector3.one;
             Color[] colors = null;
+            int skipped1D = 0;
             int idx = 0;
 
             using (var sr = new StreamReader(path))
@@ -206,8 +215,18 @@ namespace TSCustomLut
                 string line;
                 while ((line = sr.ReadLine()) != null)
                 {
+                    int hash = line.IndexOf('#');
+                    if (hash >= 0) line = line.Substring(0, hash);
                     line = line.Trim();
-                    if (line.Length == 0 || line[0] == '#') continue;
+                    if (line.Length == 0) continue;
+
+                    if (line.StartsWith("LUT_1D_SIZE", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var parts = line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+                        if (parts.Length >= 2)
+                            int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out shaper1DSize);
+                        continue;
+                    }
 
                     if (line.StartsWith("LUT_3D_SIZE", StringComparison.OrdinalIgnoreCase))
                     {
@@ -233,26 +252,35 @@ namespace TSCustomLut
                         continue;
                     }
 
-                    if (char.IsLetter(line[0])) continue; // TITLE, LUT_1D_SIZE, etc.
-
-                    if (colors == null || idx >= colors.Length) continue;
+                    if (char.IsLetter(line[0])) continue; // TITLE, LUT_1D_INPUT_RANGE, etc.
 
                     var tokens = line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
                     if (tokens.Length < 3) continue;
 
-                    float r = ParseF(tokens[0]);
-                    float g = ParseF(tokens[1]);
-                    float b = ParseF(tokens[2]);
-                    colors[idx++] = new Color(
-                        Mathf.InverseLerp(domainMin.x, domainMax.x, r),
-                        Mathf.InverseLerp(domainMin.y, domainMax.y, g),
-                        Mathf.InverseLerp(domainMin.z, domainMax.z, b),
-                        1f);
+                    // If a hybrid 1D+3D .cube has a leading 1D shaper table, skip those entries cleanly
+                    if (shaper1DSize > 0 && skipped1D < shaper1DSize)
+                    {
+                        skipped1D++;
+                        continue;
+                    }
+
+                    if (colors == null || idx >= colors.Length) continue;
+
+                    // Per Adobe Cube LUT 1.0 spec, entries are output RGB values directly;
+                    // DOMAIN_MIN / DOMAIN_MAX define the INPUT coordinate range (applied in shader).
+                    colors[idx++] = new Color(ParseF(tokens[0]), ParseF(tokens[1]), ParseF(tokens[2]), 1f);
                 }
             }
 
-            if (colors == null || size < 2 || idx < colors.Length)
-                throw new InvalidDataException($"Incomplete .cube LUT (size={size}, read={idx}).");
+            if (colors == null || size < 2)
+            {
+                if (shaper1DSize > 0)
+                    throw new InvalidDataException("1D .cube LUTs without a 3D table are not supported.");
+                throw new InvalidDataException("Missing or invalid LUT_3D_SIZE header.");
+            }
+
+            if (idx < colors.Length)
+                throw new InvalidDataException($"Incomplete .cube LUT (size={size}, read={idx}/{colors.Length}).");
 
             var tex = new Texture3D(size, size, size, TextureFormat.RGBAHalf, false)
             {
@@ -283,7 +311,6 @@ namespace TSCustomLut
                 size = h;
                 Color[] src = tex2d.GetPixels();
                 var dst = new Color[size * size * size];
-                // Unity GetPixels() is bottom-to-top; standard 2D LUT strip has G=0 at top row
                 for (int b = 0; b < size; b++)
                 {
                     int xOffset = b * size;

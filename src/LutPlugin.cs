@@ -11,7 +11,9 @@ namespace TSCustomLut
     {
         public const string PluginGuid = "com.g4ndja.tscustomlut";
         public const string PluginName = "TSCustomLut";
-        public const string PluginVersion = "0.2.0";
+        public const string PluginVersion = "0.3.0";
+
+        private const float ConfigSaveDebounceSeconds = 0.4f;
 
         private ConfigEntry<KeyCode> _toggleKey;
         private ConfigEntry<bool> _cfgEnabled;
@@ -41,12 +43,18 @@ namespace TSCustomLut
         private LoginModBadge _loginBadge;
         private LutEntry _activeLut;
 
+        private bool _configDirty;
+        private float _nextConfigSaveTime;
+
         private void Awake()
         {
             AppStateManager.UsingCodeInjection = true;
             _loginBadge = new LoginModBadge(PluginName, PluginVersion, Logger);
 
+            // Prevent per-frame disk writes while dragging sliders; we flush via debounce
+            Config.SaveOnConfigSet = false;
             BindConfig();
+            Config.Save();
             _state = LoadStateFromConfig();
 
             string pluginDir = Path.GetDirectoryName(Info.Location) ?? Paths.PluginPath;
@@ -64,7 +72,7 @@ namespace TSCustomLut
             _toggleKey = Config.Bind("General", "ToggleKey", KeyCode.F4, "Hotkey to open/close the TSCustomLut window.");
             _cfgLanguage = Config.Bind("General", "Language", "EN", "UI language (EN or RU).");
             _cfgEnabled = Config.Bind("Grading", "Enabled", true, "Enable custom tonemapping and 3D LUT color grading.");
-            _cfgOverrideVanilla = Config.Bind("Grading", "OverrideVanillaGrading", true, "Neutralize TaleSpire's built-in ColorGrading when using a custom HDR tonemapper.");
+            _cfgOverrideVanilla = Config.Bind("Grading", "OverrideVanillaGrading", true, "Disable TaleSpire's built-in ColorGrading when using a custom HDR tonemapper.");
             _cfgTonemapper = Config.Bind("Grading", "Tonemapper", TonemapperMode.AgXBase, "HDR tonemapper (Vanilla, AgXBase, AgXPunchy, ACESFilmic).");
             _cfgLutName = Config.Bind("Grading", "SelectedLut", "None", "Name of the active 3D LUT.");
             _cfgLutIntensity = Config.Bind("Grading", "LutIntensity", 1.0f, "3D LUT blend strength (0..1).");
@@ -128,6 +136,17 @@ namespace TSCustomLut
             _cfgLocalShadowLift.Value = _state.LocalShadowLift;
             _cfgLocalHighlightCompress.Value = _state.LocalHighlightCompress;
             _cfgLanguage.Value = _state.Language;
+
+            _configDirty = true;
+            _nextConfigSaveTime = Time.unscaledTime + ConfigSaveDebounceSeconds;
+        }
+
+        private void FlushConfigIfNeeded(bool force)
+        {
+            if (!_configDirty) return;
+            if (!force && Time.unscaledTime < _nextConfigSaveTime) return;
+            _configDirty = false;
+            try { Config.Save(); } catch { }
         }
 
         private void ReloadLuts()
@@ -147,10 +166,15 @@ namespace TSCustomLut
 
         private void LateUpdate()
         {
+            if (!_window.IsOpen)
+            {
+                _state.BeforeHold = false;
+                if (useGUILayout) useGUILayout = false;
+            }
+
             Camera cam = TryGetBoardCamera();
             _renderer.Sync(cam, _state, _activeLut);
-            if (!_window.IsOpen && useGUILayout)
-                useGUILayout = false;
+            FlushConfigIfNeeded(false);
         }
 
         private void OnGUI()
@@ -173,6 +197,7 @@ namespace TSCustomLut
 
         private void OnDestroy()
         {
+            FlushConfigIfNeeded(true);
             _renderer?.Dispose();
             _loader?.Dispose();
             _window?.Dispose();

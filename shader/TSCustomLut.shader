@@ -58,6 +58,8 @@ Shader "Hidden/TSCustomLut/ColorGrading"
             float _Gamma;              // 0.5..2.0
             float _LutSize;            // 0 = disabled
             float _LutIntensity;       // 0..1
+            float4 _LutDomainMin;
+            float4 _LutDomainMax;
             float _SplitPos;           // <0 = disabled, 0..1 = split X
 
             float _AutoExposureEnabled;
@@ -121,8 +123,9 @@ Shader "Hidden/TSCustomLut/ColorGrading"
 
                 if (punchy)
                 {
-                    float luma = dot(val, float3(0.2126, 0.7152, 0.0722));
+                    // Apply power curve first, then compute luma for saturation boost
                     val = pow(max(val, 0.0), float3(1.35, 1.35, 1.35));
+                    float luma = dot(val, float3(0.2126, 0.7152, 0.0722));
                     val = luma + 1.4 * (val - luma);
                 }
 
@@ -184,23 +187,28 @@ Shader "Hidden/TSCustomLut/ColorGrading"
 
                 // 1. Auto Exposure (Eye Adaptation) + Local Exposure in Linear HDR
                 float totalEv = _Exposure;
-                float adaptedLogLuma = tex2D(_AdaptedLumaTex, float2(0.5, 0.5)).r;
-
-                if (_AutoExposureEnabled > 0.5)
+                if (_AutoExposureEnabled > 0.5 || _LocalExposureEnabled > 0.5)
                 {
-                    // Target mid-gray ~0.18 in linear => log2(0.18) = -2.4739
-                    float autoEv = clamp(-2.4739 - adaptedLogLuma, _AutoExposureMinEv, _AutoExposureMaxEv);
-                    totalEv += autoEv;
-                }
+                    float adaptedLogLuma = tex2D(_AdaptedLumaTex, float2(0.5, 0.5)).r;
+                    if (!(adaptedLogLuma >= -12.0 && adaptedLogLuma <= 8.0))
+                        adaptedLogLuma = -2.4739;
 
-                if (_LocalExposureEnabled > 0.5)
-                {
-                    float localLogLuma = tex2D(_LocalLumaTex, i.uv).r;
-                    float diff = localLogLuma - adaptedLogLuma;
-                    if (diff < 0.0)
-                        totalEv += clamp(-diff * _LocalShadowLift * 0.65, 0.0, 1.8);
-                    else
-                        totalEv -= clamp(diff * _LocalHighlightCompress * 0.60, 0.0, 1.8);
+                    if (_AutoExposureEnabled > 0.5)
+                    {
+                        // Target mid-gray ~0.18 in linear => log2(0.18) = -2.4739
+                        float autoEv = clamp(-2.4739 - adaptedLogLuma, _AutoExposureMinEv, _AutoExposureMaxEv);
+                        totalEv += autoEv;
+                    }
+
+                    if (_LocalExposureEnabled > 0.5)
+                    {
+                        float localLogLuma = tex2D(_LocalLumaTex, i.uv).r;
+                        float diff = localLogLuma - adaptedLogLuma;
+                        if (diff < 0.0)
+                            totalEv += clamp(-diff * _LocalShadowLift * 0.65, 0.0, 1.8);
+                        else
+                            totalEv -= clamp(diff * _LocalHighlightCompress * 0.60, 0.0, 1.8);
+                    }
                 }
 
                 col *= exp2(totalEv);
@@ -221,12 +229,14 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                 srgb = saturate(lerp(luma.xxx, srgb, _Saturation));
                 srgb = pow(max(srgb, 0.0), 1.0 / max(_Gamma, 0.05));
 
-                // 4. 3D LUT in sRGB space
+                // 4. 3D LUT in sRGB space with Adobe .cube input DOMAIN_MIN/MAX mapping
                 if (_LutSize > 1.5 && _LutIntensity > 0.001)
                 {
                     float scale = (_LutSize - 1.0) / _LutSize;
                     float offset = 0.5 / _LutSize;
-                    float3 lutCoord = saturate(srgb) * scale + offset;
+                    float3 domRange = max(_LutDomainMax.xyz - _LutDomainMin.xyz, 1e-5);
+                    float3 lutIn = saturate((srgb - _LutDomainMin.xyz) / domRange);
+                    float3 lutCoord = lutIn * scale + offset;
                     float3 lutCol = tex3D(_LutTex, lutCoord).rgb;
                     srgb = lerp(srgb, lutCol, _LutIntensity);
                 }
@@ -276,7 +286,7 @@ Shader "Hidden/TSCustomLut/ColorGrading"
             ENDCG
         }
 
-        // Pass 3: 1x1 Temporal Eye Adaptation
+        // Pass 3: 1x1 Temporal Eye Adaptation (NaN/Inf safe)
         Pass
         {
             CGPROGRAM
@@ -289,7 +299,6 @@ Shader "Hidden/TSCustomLut/ColorGrading"
 
             float4 fragAdapt(v2f i) : SV_Target
             {
-                // Average 4x4 grid across the blurred log-luma map
                 float avg = 0.0;
                 for (int y = 0; y < 4; y++)
                 {
@@ -300,9 +309,14 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                     }
                 }
                 avg *= 0.0625;
+                if (!(avg >= -12.0 && avg <= 8.0))
+                    avg = -2.4739;
 
                 float prev = tex2D(_PrevAdaptedTex, float2(0.5, 0.5)).r;
-                float adapted = lerp(prev, avg, saturate(_AdaptFactor));
+                bool prevValid = (prev >= -12.0 && prev <= 8.0);
+                float adapted = (_AdaptFactor >= 0.999 || !prevValid)
+                    ? avg
+                    : lerp(prev, avg, saturate(_AdaptFactor));
                 return float4(adapted, adapted, adapted, 1.0);
             }
             ENDCG
