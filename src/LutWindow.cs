@@ -76,7 +76,7 @@ namespace TSCustomLut
             EnsureStyles();
 
             // Dynamically adapt window height to expanded sections, capped to viewport height
-            float desiredHeight = 610f;
+            float desiredHeight = 648f;
             if (_state.SplitScreen) desiredHeight += 28f;
             if (_state.AutoExposureEnabled) desiredHeight += 82f;
             if (_state.LocalExposureEnabled) desiredHeight += 58f;
@@ -113,9 +113,8 @@ namespace TSCustomLut
 
             _mainScroll = GUILayout.BeginScrollView(_mainScroll);
 
-            // Master toggles + Before/After
+            // Master toggle + Before/After + Split-Screen
             GUILayout.BeginVertical(_cardStyle);
-            GUILayout.BeginHorizontal();
             if (GUILayout.Button(
                 _state.Enabled ? T("Effect: ON", "Эффект: ВКЛ") : T("Effect: OFF", "Эффект: ВЫКЛ"),
                 _state.Enabled ? _btnSelectedStyle : _btnStyle, GUILayout.Height(26f)))
@@ -123,15 +122,6 @@ namespace TSCustomLut
                 _state.Enabled = !_state.Enabled;
                 changed = true;
             }
-
-            if (GUILayout.Button(
-                _state.OverrideVanillaGrading ? T("Vanilla Grading: OFF", "Ванильный цвет: ВЫКЛ") : T("Vanilla Grading: ON", "Ванильный цвет: ВКЛ"),
-                _state.OverrideVanillaGrading ? _btnSelectedStyle : _btnStyle, GUILayout.Height(26f)))
-            {
-                _state.OverrideVanillaGrading = !_state.OverrideVanillaGrading;
-                changed = true;
-            }
-            GUILayout.EndHorizontal();
 
             GUILayout.Space(4f);
             GUILayout.BeginHorizontal();
@@ -217,7 +207,7 @@ namespace TSCustomLut
             // LUT list section
             GUILayout.BeginVertical(_cardStyle);
             GUILayout.BeginHorizontal();
-            GUILayout.Label(T("3D LUT (.cube / .png)", "3D LUT (.cube / .png)"), _labelStyle);
+            GUILayout.Label(T("3D LUT (.cube / .png)", "3D LUT (.cube / .png)"), _labelStyle, GUILayout.Height(20f));
             GUILayout.FlexibleSpace();
             if (GUILayout.Button(T("Reload", "Обновить"), _smallBtnStyle, GUILayout.Height(20f)))
             {

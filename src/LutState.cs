@@ -11,7 +11,6 @@ namespace TSCustomLut
     internal sealed class LutState
     {
         public bool Enabled = true;
-        public bool OverrideVanillaGrading = true;
         public TonemapperMode Tonemapper = TonemapperMode.AgXBase;
 
         public string SelectedLutName = "None";

@@ -50,7 +50,8 @@ Shader "Hidden/TSCustomLut/ColorGrading"
             sampler2D _AdaptedLumaTex;
 
             int _Tonemapper;           // 0=Vanilla, 1=AgX Base, 2=AgX Punchy, 3=ACES Filmic
-            float _Exposure;           // EV stops
+            float _Exposure;           // User EV offset
+            float _AtmosphereExposure; // TaleSpire Atmosphere Settings Exposure (default 1.0 EV)
             float _Temperature;        // -1..1
             float _Tint;               // -1..1
             float _Contrast;           // 0.5..2.0
@@ -185,30 +186,36 @@ Shader "Hidden/TSCustomLut/ColorGrading"
 
                 float3 col = max(src.rgb, 0.0);
 
-                // 1. Auto Exposure (Eye Adaptation) + Local Exposure in Linear HDR
+                // 1. Auto Exposure (Eye Adaptation) + Atmosphere Exposure + Local Exposure in Linear HDR
                 float totalEv = _Exposure;
-                if (_AutoExposureEnabled > 0.5 || _LocalExposureEnabled > 0.5)
+                if (_AutoExposureEnabled > 0.5)
                 {
                     float adaptedLogLuma = tex2D(_AdaptedLumaTex, float2(0.5, 0.5)).r;
                     if (!(adaptedLogLuma >= -12.0 && adaptedLogLuma <= 8.0))
                         adaptedLogLuma = -2.4739;
 
-                    if (_AutoExposureEnabled > 0.5)
-                    {
-                        // Target mid-gray ~0.18 in linear => log2(0.18) = -2.4739
-                        float autoEv = clamp(-2.4739 - adaptedLogLuma, _AutoExposureMinEv, _AutoExposureMaxEv);
-                        totalEv += autoEv;
-                    }
+                    // Target mid-gray ~0.18 in linear => log2(0.18) = -2.4739
+                    float autoEv = clamp(-2.4739 - adaptedLogLuma, _AutoExposureMinEv, _AutoExposureMaxEv);
+                    // Preserve GM Atmosphere Exposure changes relative to TaleSpire's 1.0 default
+                    totalEv += autoEv + (_AtmosphereExposure - 1.0);
+                }
+                else
+                {
+                    totalEv += _AtmosphereExposure;
+                }
 
-                    if (_LocalExposureEnabled > 0.5)
-                    {
-                        float localLogLuma = tex2D(_LocalLumaTex, i.uv).r;
-                        float diff = localLogLuma - adaptedLogLuma;
-                        if (diff < 0.0)
-                            totalEv += clamp(-diff * _LocalShadowLift * 0.65, 0.0, 1.8);
-                        else
-                            totalEv -= clamp(diff * _LocalHighlightCompress * 0.60, 0.0, 1.8);
-                    }
+                if (_LocalExposureEnabled > 0.5)
+                {
+                    float adaptedLogLuma = tex2D(_AdaptedLumaTex, float2(0.5, 0.5)).r;
+                    if (!(adaptedLogLuma >= -12.0 && adaptedLogLuma <= 8.0))
+                        adaptedLogLuma = -2.4739;
+
+                    float localLogLuma = tex2D(_LocalLumaTex, i.uv).r;
+                    float diff = localLogLuma - adaptedLogLuma;
+                    if (diff < 0.0)
+                        totalEv += clamp(-diff * _LocalShadowLift * 0.65, 0.0, 1.8);
+                    else
+                        totalEv -= clamp(diff * _LocalHighlightCompress * 0.60, 0.0, 1.8);
                 }
 
                 col *= exp2(totalEv);

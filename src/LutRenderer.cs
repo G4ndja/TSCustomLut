@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq.Expressions;
 using System.Reflection;
 using BepInEx.Logging;
 using UnityEngine;
@@ -45,6 +46,7 @@ namespace TSCustomLut
 
         private static readonly int IdTonemapper = Shader.PropertyToID("_Tonemapper");
         private static readonly int IdExposure = Shader.PropertyToID("_Exposure");
+        private static readonly int IdAtmosphereExposure = Shader.PropertyToID("_AtmosphereExposure");
         private static readonly int IdTemperature = Shader.PropertyToID("_Temperature");
         private static readonly int IdTint = Shader.PropertyToID("_Tint");
         private static readonly int IdContrast = Shader.PropertyToID("_Contrast");
@@ -83,6 +85,16 @@ namespace TSCustomLut
             typeof(PostProcessManager).GetMethod("ReloadBaseTypes", BindingFlags.Instance | BindingFlags.NonPublic);
         private static readonly FieldInfo HaveBundlesInitedField =
             typeof(PostProcessLayer).GetField("<haveBundlesBeenInited>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static readonly Func<AtmosphereManager, AtmosphereApplier> GetApplier = BuildFieldGetter<AtmosphereManager, AtmosphereApplier>("_applier");
+        private static readonly Func<AtmosphereApplier, float> GetCurrentExposure = BuildFieldGetter<AtmosphereApplier, float>("_currentExposure");
+
+        private static Func<TOwner, TField> BuildFieldGetter<TOwner, TField>(string fieldName)
+        {
+            var field = typeof(TOwner).GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+            if (field == null) return null;
+            var param = Expression.Parameter(typeof(TOwner), "x");
+            return Expression.Lambda<Func<TOwner, TField>>(Expression.Field(param, field), param).Compile();
+        }
 
         internal static LutRenderer ActiveInstance { get; private set; }
 
@@ -342,11 +354,10 @@ namespace TSCustomLut
             bool ppv2Ready = active && EnsureCameraPPv2Ready(cam);
             _usingPPv2 = ppv2Ready;
 
+            // Automatically disable TaleSpire's built-in ColorGrading whenever a custom HDR tonemapper is used
+            bool killVanilla = active && state.Tonemapper != TonemapperMode.Vanilla;
             if (_vanillaKillVolume != null)
-            {
-                bool killVanilla = active && state.OverrideVanillaGrading && state.Tonemapper != TonemapperMode.Vanilla;
                 _vanillaKillVolume.weight = killVanilla ? 1f : 0f;
-            }
 
             if (_lutVolume != null)
                 _lutVolume.weight = ppv2Ready ? 1f : 0f;
@@ -384,8 +395,16 @@ namespace TSCustomLut
             else
                 _adaptationSeeded = false;
 
+            // When vanilla ColorGrading is disabled, forward TaleSpire's Atmosphere Exposure slider into our shader
+            // so dark nights and pitch-black dungeons work natively. When Vanilla tonemapper is selected, PPv2
+            // already applies it, so pass 0 (or 1.0 when AutoExposure is on so relative delta is 0).
+            float atmoEv = killVanilla
+                ? ReadAtmosphereExposure()
+                : (state.AutoExposureEnabled ? 1f : 0f);
+
             _material.SetInt(IdTonemapper, (int)state.Tonemapper);
             _material.SetFloat(IdExposure, state.Exposure);
+            _material.SetFloat(IdAtmosphereExposure, atmoEv);
             _material.SetFloat(IdTemperature, state.Temperature);
             _material.SetFloat(IdTint, state.Tint);
             _material.SetFloat(IdContrast, state.Contrast);
@@ -414,6 +433,14 @@ namespace TSCustomLut
                 _material.SetFloat(IdLutSize, 0f);
                 _material.SetFloat(IdLutIntensity, 0f);
             }
+        }
+
+        private static float ReadAtmosphereExposure()
+        {
+            if (!AtmosphereManager.HasInstance || GetApplier == null || GetCurrentExposure == null)
+                return 0f;
+            var applier = GetApplier(AtmosphereManager.Instance);
+            return applier != null ? GetCurrentExposure(applier) : 0f;
         }
 
         private void DetachFallback()

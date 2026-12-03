@@ -11,13 +11,12 @@ namespace TSCustomLut
     {
         public const string PluginGuid = "com.g4ndja.tscustomlut";
         public const string PluginName = "TSCustomLut";
-        public const string PluginVersion = "0.3.0";
+        public const string PluginVersion = "0.4.0";
 
         private const float ConfigSaveDebounceSeconds = 0.4f;
 
         private ConfigEntry<KeyCode> _toggleKey;
         private ConfigEntry<bool> _cfgEnabled;
-        private ConfigEntry<bool> _cfgOverrideVanilla;
         private ConfigEntry<TonemapperMode> _cfgTonemapper;
         private ConfigEntry<string> _cfgLutName;
         private ConfigEntry<float> _cfgLutIntensity;
@@ -72,7 +71,6 @@ namespace TSCustomLut
             _toggleKey = Config.Bind("General", "ToggleKey", KeyCode.F4, "Hotkey to open/close the TSCustomLut window.");
             _cfgLanguage = Config.Bind("General", "Language", "EN", "UI language (EN or RU).");
             _cfgEnabled = Config.Bind("Grading", "Enabled", true, "Enable custom tonemapping and 3D LUT color grading.");
-            _cfgOverrideVanilla = Config.Bind("Grading", "OverrideVanillaGrading", true, "Disable TaleSpire's built-in ColorGrading when using a custom HDR tonemapper.");
             _cfgTonemapper = Config.Bind("Grading", "Tonemapper", TonemapperMode.AgXBase, "HDR tonemapper (Vanilla, AgXBase, AgXPunchy, ACESFilmic).");
             _cfgLutName = Config.Bind("Grading", "SelectedLut", "None", "Name of the active 3D LUT.");
             _cfgLutIntensity = Config.Bind("Grading", "LutIntensity", 1.0f, "3D LUT blend strength (0..1).");
@@ -94,7 +92,6 @@ namespace TSCustomLut
         private LutState LoadStateFromConfig() => new LutState
         {
             Enabled = _cfgEnabled.Value,
-            OverrideVanillaGrading = _cfgOverrideVanilla.Value,
             Tonemapper = Enum.IsDefined(typeof(TonemapperMode), _cfgTonemapper.Value) ? _cfgTonemapper.Value : TonemapperMode.AgXBase,
             SelectedLutName = _cfgLutName.Value ?? "None",
             LutIntensity = Mathf.Clamp01(_cfgLutIntensity.Value),
@@ -118,7 +115,6 @@ namespace TSCustomLut
         {
             _activeLut = _loader.FindByName(_state.SelectedLutName);
             _cfgEnabled.Value = _state.Enabled;
-            _cfgOverrideVanilla.Value = _state.OverrideVanillaGrading;
             _cfgTonemapper.Value = _state.Tonemapper;
             _cfgLutName.Value = _state.SelectedLutName;
             _cfgLutIntensity.Value = _state.LutIntensity;
