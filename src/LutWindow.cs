@@ -76,10 +76,11 @@ namespace TSCustomLut
             EnsureStyles();
 
             // Dynamically adapt window height to expanded sections, capped to viewport height
-            float desiredHeight = 648f;
+            float desiredHeight = 682f;
             if (_state.SplitScreen) desiredHeight += 28f;
             if (_state.AutoExposureEnabled) desiredHeight += 178f;
             if (_state.LocalExposureEnabled) desiredHeight += 82f;
+            if (_state.IndoorDarkeningEnabled) desiredHeight += 58f;
             float maxHeight = Mathf.Max(320f, Screen.height - 60f);
             _windowRect.height = Mathf.Min(desiredHeight, maxHeight);
 
@@ -214,6 +215,31 @@ namespace TSCustomLut
                 changed |= DrawSlider(T("Shadow Lift", "Подъём теней"), ref _state.LocalShadowLift, 0f, 1f, "P0");
                 changed |= DrawSlider(T("Highlight Comp.", "Сжатие светов"), ref _state.LocalHighlightCompress, 0f, 1f, "P0");
                 changed |= DrawSlider(T("Detail Clarity", "Чёткость деталей"), ref _state.LocalDetail, 0.5f, 1.5f, "0.00");
+            }
+
+            GUILayout.Space(4f);
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button(
+                _state.IndoorDarkeningEnabled ? T("Indoor Darkening: ON", "Затемнение комнат: ВКЛ") : T("Indoor Darkening: OFF", "Затемнение комнат: ВЫКЛ"),
+                _state.IndoorDarkeningEnabled ? _btnSelectedStyle : _btnStyle, GUILayout.Height(24f)))
+            {
+                _state.IndoorDarkeningEnabled = !_state.IndoorDarkeningEnabled;
+                changed = true;
+            }
+            if (_state.IndoorDarkeningEnabled)
+            {
+                string status = _state.CurrentIndoorFactor >= 0.65f
+                    ? T("Indoors", "Внутри")
+                    : (_state.CurrentIndoorFactor >= 0.15f ? T("Partial", "Навес") : T("Outdoors", "Улица"));
+                GUILayout.Label(status, _valueStyle, GUILayout.Width(64f), GUILayout.Height(24f));
+            }
+            GUILayout.EndHorizontal();
+
+            if (_state.IndoorDarkeningEnabled)
+            {
+                GUILayout.Space(3f);
+                changed |= DrawSlider(T("Indoor Darken", "Затемнение (EV)"), ref _state.IndoorDarkenEv, 0f, 2f, "0.00");
+                changed |= DrawSlider(T("Torch Preserve", "Сохранение огней"), ref _state.IndoorTorchPreserve, 0f, 1f, "P0");
             }
             GUILayout.EndVertical();
 

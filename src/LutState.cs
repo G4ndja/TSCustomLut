@@ -37,6 +37,11 @@ namespace TSCustomLut
         public float LocalHighlightCompress = 0.40f;
         public float LocalDetail = 1.0f;
 
+        public bool IndoorDarkeningEnabled = false;
+        public float IndoorDarkenEv = 0.75f;
+        public float IndoorTorchPreserve = 0.75f;
+        public float CurrentIndoorFactor = 0.0f;
+
         public bool SplitScreen = false;
         public float SplitPosition = 0.5f;
         public bool BeforeHold = false;
@@ -62,6 +67,8 @@ namespace TSCustomLut
             LocalShadowLift = 0.45f;
             LocalHighlightCompress = 0.40f;
             LocalDetail = 1.0f;
+            IndoorDarkenEv = 0.75f;
+            IndoorTorchPreserve = 0.75f;
         }
     }
 }

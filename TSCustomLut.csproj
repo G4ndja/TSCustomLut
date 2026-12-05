@@ -4,7 +4,7 @@
     <LangVersion>9.0</LangVersion>
     <AssemblyName>TSCustomLut</AssemblyName>
     <RootNamespace>TSCustomLut</RootNamespace>
-    <Version>0.8.0</Version>
+    <Version>0.9.0</Version>
     <DebugType>none</DebugType>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);MSB3277</MSBuildWarningsAsMessages>
@@ -14,7 +14,7 @@
   <ItemGroup>
     <Compile Include="src/**/*.cs" />
     <Reference Include="BepInEx" HintPath="$(GaleProfileDir)/BepInEx/core/BepInEx.dll" Private="false" />
-    <GameReference Include="Bouncyrock.TaleSpire.Runtime;Bouncyrock.TaleSpire.CommonTypes;Bouncyrock.TaleSpire.Homeless.Runtime;Bouncyrock.TaleSpire.BounceTools.Runtime;Bouncyrock.BouncePackage.Runtime;BounceCore;Unity.Postprocessing.Runtime;UnityEngine;UnityEngine.CoreModule;UnityEngine.AssetBundleModule;UnityEngine.ImageConversionModule;UnityEngine.IMGUIModule;UnityEngine.InputLegacyModule;UnityEngine.TextRenderingModule;UnityEngine.UI;Unity.TextMeshPro" />
+    <GameReference Include="Bouncyrock.TaleSpire.Runtime;Bouncyrock.TaleSpire.CommonTypes;Bouncyrock.TaleSpire.Homeless.Runtime;Bouncyrock.TaleSpire.BounceTools.Runtime;Bouncyrock.BouncePackage.Runtime;Bouncyrock.TaleSpire.3rdParty.Runtime;Bouncyrock.BouncePhysics.Runtime;BounceCore;Unity.Mathematics;Unity.Postprocessing.Runtime;UnityEngine;UnityEngine.CoreModule;UnityEngine.AssetBundleModule;UnityEngine.ImageConversionModule;UnityEngine.IMGUIModule;UnityEngine.InputLegacyModule;UnityEngine.TextRenderingModule;UnityEngine.UI;Unity.TextMeshPro" />
     <Reference Include="@(GameReference)" HintPath="$(TaleSpireManagedDir)/%(Identity).dll" Private="false" />
     <EmbeddedResource Include="shader/tslut.bundle" LogicalName="TSCustomLut.Shader" />
   </ItemGroup>

@@ -73,6 +73,8 @@ Shader "Hidden/TSCustomLut/ColorGrading"
             float _LocalShadowLift;
             float _LocalHighlightCompress;
             float _LocalDetail;
+            float _IndoorDarken;
+            float _IndoorTorchPreserve;
 
             float3 LinearToSRGBCustom(float3 c)
             {
@@ -268,6 +270,16 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                             totalEv -= clamp(highExcess * _LocalHighlightCompress * 0.55, 0.0, 1.4);
                         }
                     }
+                }
+
+                if (_IndoorDarken > 0.001)
+                {
+                    // Light-preserving ambient indoor darkening: cuts leaking sky ambient on floors/walls
+                    // while preserving bright fireplaces, torches, lanterns, and magic glow pools.
+                    float curLuma = dot(col * exp2(totalEv), float3(0.2126, 0.7152, 0.0722));
+                    float brightMask = smoothstep(0.08, 0.85, curLuma);
+                    float darkenWeight = 1.0 - brightMask * saturate(_IndoorTorchPreserve);
+                    totalEv -= _IndoorDarken * darkenWeight;
                 }
 
                 col *= exp2(totalEv);

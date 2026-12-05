@@ -14,7 +14,7 @@ namespace TSCustomLut
     {
         public const string PluginGuid = "com.g4ndja.tscustomlut";
         public const string PluginName = "TSCustomLut";
-        public const string PluginVersion = "0.8.0";
+        public const string PluginVersion = "0.9.0";
 
         private const float ConfigSaveDebounceSeconds = 0.4f;
 
@@ -41,6 +41,9 @@ namespace TSCustomLut
         private ConfigEntry<float> _cfgLocalShadowLift;
         private ConfigEntry<float> _cfgLocalHighlightCompress;
         private ConfigEntry<float> _cfgLocalDetail;
+        private ConfigEntry<bool> _cfgIndoorEnabled;
+        private ConfigEntry<float> _cfgIndoorDarkenEv;
+        private ConfigEntry<float> _cfgIndoorTorchPreserve;
         private ConfigEntry<string> _cfgLanguage;
 
         private LutState _state;
@@ -100,6 +103,9 @@ namespace TSCustomLut
             _cfgLocalShadowLift = Config.Bind("Exposure", "LocalShadowLift", 0.45f, new ConfigDescription("Local shadow lift strength.", new AcceptableValueRange<float>(0f, 1f)));
             _cfgLocalHighlightCompress = Config.Bind("Exposure", "LocalHighlightCompress", 0.40f, new ConfigDescription("Local highlight compression strength.", new AcceptableValueRange<float>(0f, 1f)));
             _cfgLocalDetail = Config.Bind("Exposure", "LocalDetail", 1.0f, new ConfigDescription("Bilateral Grid micro-detail clarity (1.0 = neutral).", new AcceptableValueRange<float>(0.5f, 1.5f)));
+            _cfgIndoorEnabled = Config.Bind("Exposure", "IndoorDarkening", false, "Darken ambient light inside roofed buildings and dungeons while preserving torches/fireplaces.");
+            _cfgIndoorDarkenEv = Config.Bind("Exposure", "IndoorDarkenEv", 0.75f, new ConfigDescription("Indoor ambient darkening strength in EV.", new AcceptableValueRange<float>(0f, 2f)));
+            _cfgIndoorTorchPreserve = Config.Bind("Exposure", "IndoorTorchPreserve", 0.75f, new ConfigDescription("How strongly bright torches/fireplaces resist indoor darkening.", new AcceptableValueRange<float>(0f, 1f)));
         }
 
         private LutState LoadStateFromConfig()
@@ -130,6 +136,9 @@ namespace TSCustomLut
                 LocalShadowLift = Mathf.Clamp01(_cfgLocalShadowLift.Value),
                 LocalHighlightCompress = Mathf.Clamp01(_cfgLocalHighlightCompress.Value),
                 LocalDetail = Mathf.Clamp(_cfgLocalDetail.Value, 0.5f, 1.5f),
+                IndoorDarkeningEnabled = _cfgIndoorEnabled.Value,
+                IndoorDarkenEv = Mathf.Clamp(_cfgIndoorDarkenEv.Value, 0f, 2f),
+                IndoorTorchPreserve = Mathf.Clamp01(_cfgIndoorTorchPreserve.Value),
                 Language = string.Equals(_cfgLanguage.Value, "RU", StringComparison.OrdinalIgnoreCase) ? "RU" : "EN"
             };
         }
@@ -159,6 +168,9 @@ namespace TSCustomLut
             _cfgLocalShadowLift.Value = _state.LocalShadowLift;
             _cfgLocalHighlightCompress.Value = _state.LocalHighlightCompress;
             _cfgLocalDetail.Value = _state.LocalDetail;
+            _cfgIndoorEnabled.Value = _state.IndoorDarkeningEnabled;
+            _cfgIndoorDarkenEv.Value = _state.IndoorDarkenEv;
+            _cfgIndoorTorchPreserve.Value = _state.IndoorTorchPreserve;
             _cfgLanguage.Value = _state.Language;
 
             _configDirty = true;

@@ -74,6 +74,8 @@ namespace TSCustomLut
         private static readonly int IdLocalShadowLift = Shader.PropertyToID("_LocalShadowLift");
         private static readonly int IdLocalHighlightCompress = Shader.PropertyToID("_LocalHighlightCompress");
         private static readonly int IdLocalDetail = Shader.PropertyToID("_LocalDetail");
+        private static readonly int IdIndoorDarken = Shader.PropertyToID("_IndoorDarken");
+        private static readonly int IdIndoorTorchPreserve = Shader.PropertyToID("_IndoorTorchPreserve");
         private static readonly int IdBilateralGridTex = Shader.PropertyToID("_BilateralGridTex");
 
         private static readonly int IdBlurDir = Shader.PropertyToID("_BlurDir");
@@ -127,6 +129,7 @@ namespace TSCustomLut
 
         private readonly ManualLogSource _log;
         private readonly int[] _lumaSizeParam = new int[2];
+        private readonly IndoorDetector _indoorDetector = new IndoorDetector();
         private AssetBundle _bundle;
         private Material _material;
 
@@ -639,9 +642,14 @@ namespace TSCustomLut
             if (!active)
             {
                 _adaptationSeeded = false;
+                _indoorDetector.Reset();
+                state.CurrentIndoorFactor = 0f;
                 DetachFallback();
                 return;
             }
+
+            float indoorFactor = _indoorDetector.Update(state.IndoorDarkeningEnabled);
+            state.CurrentIndoorFactor = indoorFactor;
 
             _needHistogram = state.AutoExposureEnabled || state.LocalExposureEnabled;
             _needLocalBlur = state.LocalExposureEnabled;
@@ -699,6 +707,8 @@ namespace TSCustomLut
             _material.SetFloat(IdLocalShadowLift, state.LocalShadowLift);
             _material.SetFloat(IdLocalHighlightCompress, state.LocalHighlightCompress);
             _material.SetFloat(IdLocalDetail, state.LocalDetail);
+            _material.SetFloat(IdIndoorDarken, state.IndoorDarkeningEnabled ? indoorFactor * state.IndoorDarkenEv : 0f);
+            _material.SetFloat(IdIndoorTorchPreserve, state.IndoorTorchPreserve);
             _material.SetFloat(IdAdaptFactor, fallbackAdapt);
 
             if (activeLut != null && activeLut.Texture != null && activeLut.Size > 1)
