@@ -1,0 +1,130 @@
+#pragma kernel CSClearHistogram
+#pragma kernel CSBuildHistogram
+#pragma kernel CSAdaptHistogram
+
+// 64-bin Log2-Luminance Histogram spanning [-10.0, +6.0] EV (0.25 EV per bin)
+// Based on standard real-time GPU histogram eye adaptation (Alex Tardif / DirectX MiniEngine / Unity PPv2).
+
+#define HIST_BINS 64
+#define LOG_LUMA_MIN -10.0
+#define LOG_LUMA_RANGE 16.0
+#define INV_LOG_LUMA_RANGE 0.0625
+
+Texture2D<float4> _LogLumaTex;
+RWStructuredBuffer<uint> _HistogramBuffer;
+RWStructuredBuffer<float> _AdaptedStateBuffer;
+RWTexture2D<float> _AdaptedLumaUAV;
+
+uint2 _LogLumaSize;
+float _LowPercentile;
+float _HighPercentile;
+float _AdaptFactorBright;
+float _AdaptFactorDark;
+int _ForceSnap;
+
+groupshared uint gs_Hist[HIST_BINS];
+
+[numthreads(HIST_BINS, 1, 1)]
+void CSClearHistogram(uint tid : SV_DispatchThreadID)
+{
+    if (tid < HIST_BINS)
+        _HistogramBuffer[tid] = 0;
+}
+
+[numthreads(8, 8, 1)]
+void CSBuildHistogram(uint3 dispatchId : SV_DispatchThreadID, uint groupIndex : SV_GroupIndex)
+{
+    if (groupIndex < HIST_BINS)
+        gs_Hist[groupIndex] = 0;
+    GroupMemoryBarrierWithGroupSync();
+
+    if (dispatchId.x < _LogLumaSize.x && dispatchId.y < _LogLumaSize.y)
+    {
+        float logLuma = _LogLumaTex.Load(int3(dispatchId.xy, 0)).r;
+        if (logLuma >= -12.0 && logLuma <= 8.0)
+        {
+            float t = saturate((logLuma - LOG_LUMA_MIN) * INV_LOG_LUMA_RANGE);
+            uint bin = min((uint)(HIST_BINS - 1), (uint)(t * (float)HIST_BINS));
+
+            // Smooth center weighting (1..4) so viewport center carries more weight than HUD corners
+            float2 uv = (float2(dispatchId.xy) + 0.5) / float2(_LogLumaSize);
+            float2 d = uv - 0.5;
+            uint weight = (uint)round(lerp(4.0, 1.0, saturate(dot(d, d) * 2.4)));
+            InterlockedAdd(gs_Hist[bin], weight);
+        }
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+
+    if (groupIndex < HIST_BINS && gs_Hist[groupIndex] > 0)
+        InterlockedAdd(_HistogramBuffer[groupIndex], gs_Hist[groupIndex]);
+}
+
+[numthreads(HIST_BINS, 1, 1)]
+void CSAdaptHistogram(uint groupIndex : SV_GroupIndex)
+{
+    gs_Hist[groupIndex] = _HistogramBuffer[groupIndex];
+    GroupMemoryBarrierWithGroupSync();
+
+    if (groupIndex != 0)
+        return;
+
+    uint totalWeight = 0;
+    [unroll]
+    for (uint i = 0; i < HIST_BINS; i++)
+        totalWeight += gs_Hist[i];
+
+    float avgLogLuma = -2.95;
+    if (totalWeight > 0)
+    {
+        float lowPct = clamp(_LowPercentile, 0.0, 0.90);
+        float highPct = clamp(_HighPercentile, lowPct + 0.05, 1.0);
+        float lowCut = (float)totalWeight * lowPct;
+        float highCut = (float)totalWeight * highPct;
+
+        float accum = 0.0;
+        float weightedSum = 0.0;
+        float usedWeight = 0.0;
+
+        for (uint b = 0; b < HIST_BINS; b++)
+        {
+            float count = (float)gs_Hist[b];
+            float binStart = accum;
+            float binEnd = accum + count;
+            accum = binEnd;
+
+            // Portion of this bin overlapping [lowCut, highCut]
+            float overlap = min(binEnd, highCut) - max(binStart, lowCut);
+            if (overlap > 0.0)
+            {
+                float binCenterLogLuma = LOG_LUMA_MIN + ((float)b + 0.5) * (LOG_LUMA_RANGE / (float)HIST_BINS);
+                weightedSum += binCenterLogLuma * overlap;
+                usedWeight += overlap;
+            }
+        }
+
+        if (usedWeight > 1e-4)
+            avgLogLuma = weightedSum / usedWeight;
+    }
+
+    if (!(avgLogLuma >= -12.0 && avgLogLuma <= 8.0))
+        avgLogLuma = -2.95;
+
+    float prev = _AdaptedStateBuffer[0];
+    bool prevValid = (prev >= -12.0 && prev <= 8.0);
+
+    float adapted;
+    if (_ForceSnap != 0 || !prevValid)
+    {
+        adapted = avgLogLuma;
+    }
+    else
+    {
+        // Asymmetric eye adaptation: faster dark->bright, gentler bright->dark
+        float factor = (avgLogLuma > prev) ? _AdaptFactorBright : _AdaptFactorDark;
+        adapted = lerp(prev, avgLogLuma, saturate(factor));
+    }
+
+    _AdaptedStateBuffer[0] = adapted;
+    _AdaptedLumaUAV[uint2(0, 0)] = adapted;
+}

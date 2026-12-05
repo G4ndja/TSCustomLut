@@ -78,7 +78,7 @@ namespace TSCustomLut
             // Dynamically adapt window height to expanded sections, capped to viewport height
             float desiredHeight = 648f;
             if (_state.SplitScreen) desiredHeight += 28f;
-            if (_state.AutoExposureEnabled) desiredHeight += 108f;
+            if (_state.AutoExposureEnabled) desiredHeight += 178f;
             if (_state.LocalExposureEnabled) desiredHeight += 58f;
             float maxHeight = Mathf.Max(320f, Screen.height - 60f);
             _windowRect.height = Mathf.Min(desiredHeight, maxHeight);
@@ -190,7 +190,20 @@ namespace TSCustomLut
             if (_state.AutoExposureEnabled)
             {
                 GUILayout.Space(3f);
-                changed |= DrawSlider(T("Adapt Speed", "Скорость адапт."), ref _state.AutoExposureSpeed, 0.3f, 6f, "0.0");
+                changed |= DrawSlider(T("Speed Bright", "Скор. на свет"), ref _state.AutoExposureSpeedBright, 0.3f, 8f, "0.0");
+                changed |= DrawSlider(T("Speed Dark", "Скор. в тень"), ref _state.AutoExposureSpeedDark, 0.2f, 6f, "0.0");
+                if (DrawSlider(T("Hist Low %", "Нижн. отсечка"), ref _state.AutoExposureLowPct, 0f, 0.85f, "P0"))
+                {
+                    if (_state.AutoExposureHighPct < _state.AutoExposureLowPct + 0.05f)
+                        _state.AutoExposureHighPct = Mathf.Min(1f, _state.AutoExposureLowPct + 0.05f);
+                    changed = true;
+                }
+                if (DrawSlider(T("Hist High %", "Верхн. отсечка"), ref _state.AutoExposureHighPct, 0.15f, 1f, "P0"))
+                {
+                    if (_state.AutoExposureLowPct > _state.AutoExposureHighPct - 0.05f)
+                        _state.AutoExposureLowPct = Mathf.Max(0f, _state.AutoExposureHighPct - 0.05f);
+                    changed = true;
+                }
                 changed |= DrawSlider(T("Auto Bias (EV)", "Смещение авто"), ref _state.AutoExposureBias, -1.5f, 1.5f, "+0.0;-0.0;0.0");
                 changed |= DrawSlider(T("Min EV", "Мин. EV"), ref _state.AutoExposureMinEv, -3f, 0f, "+0.0;-0.0;0.0");
                 changed |= DrawSlider(T("Max EV", "Макс. EV"), ref _state.AutoExposureMaxEv, 0f, 2f, "+0.0;-0.0;0.0");

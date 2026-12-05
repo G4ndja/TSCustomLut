@@ -14,7 +14,7 @@ namespace TSCustomLut
     {
         public const string PluginGuid = "com.g4ndja.tscustomlut";
         public const string PluginName = "TSCustomLut";
-        public const string PluginVersion = "0.6.0";
+        public const string PluginVersion = "0.7.0";
 
         private const float ConfigSaveDebounceSeconds = 0.4f;
 
@@ -30,7 +30,10 @@ namespace TSCustomLut
         private ConfigEntry<float> _cfgSaturation;
         private ConfigEntry<float> _cfgGamma;
         private ConfigEntry<bool> _cfgAutoExp;
-        private ConfigEntry<float> _cfgAutoExpSpeed;
+        private ConfigEntry<float> _cfgAutoExpSpeedBright;
+        private ConfigEntry<float> _cfgAutoExpSpeedDark;
+        private ConfigEntry<float> _cfgAutoExpLowPct;
+        private ConfigEntry<float> _cfgAutoExpHighPct;
         private ConfigEntry<float> _cfgAutoExpBias;
         private ConfigEntry<float> _cfgAutoExpMinEv;
         private ConfigEntry<float> _cfgAutoExpMaxEv;
@@ -84,8 +87,11 @@ namespace TSCustomLut
             _cfgContrast = Config.Bind("Grading", "Contrast", 1.0f, new ConfigDescription("Contrast multiplier.", new AcceptableValueRange<float>(0.5f, 1.8f)));
             _cfgSaturation = Config.Bind("Grading", "Saturation", 1.0f, new ConfigDescription("Saturation multiplier.", new AcceptableValueRange<float>(0f, 2f)));
             _cfgGamma = Config.Bind("Grading", "Gamma", 1.0f, new ConfigDescription("Gamma correction.", new AcceptableValueRange<float>(0.5f, 1.8f)));
-            _cfgAutoExp = Config.Bind("Exposure", "AutoExposure", false, "Enable GPU eye adaptation (auto exposure).");
-            _cfgAutoExpSpeed = Config.Bind("Exposure", "AutoExposureSpeed", 2.0f, new ConfigDescription("Eye adaptation speed.", new AcceptableValueRange<float>(0.3f, 6f)));
+            _cfgAutoExp = Config.Bind("Exposure", "AutoExposure", false, "Enable 64-bin GPU log-luminance histogram eye adaptation (auto exposure).");
+            _cfgAutoExpSpeedBright = Config.Bind("Exposure", "AutoExposureSpeedBright", 3.0f, new ConfigDescription("Eye adaptation speed when moving dark -> bright.", new AcceptableValueRange<float>(0.3f, 8f)));
+            _cfgAutoExpSpeedDark = Config.Bind("Exposure", "AutoExposureSpeedDark", 1.2f, new ConfigDescription("Eye adaptation speed when moving bright -> dark.", new AcceptableValueRange<float>(0.2f, 6f)));
+            _cfgAutoExpLowPct = Config.Bind("Exposure", "AutoExposureLowPercentile", 0.25f, new ConfigDescription("Histogram lower percentile cutoff (ignores darkest pixels).", new AcceptableValueRange<float>(0f, 0.85f)));
+            _cfgAutoExpHighPct = Config.Bind("Exposure", "AutoExposureHighPercentile", 0.88f, new ConfigDescription("Histogram upper percentile cutoff (ignores brightest highlights).", new AcceptableValueRange<float>(0.15f, 1f)));
             _cfgAutoExpBias = Config.Bind("Exposure", "AutoExposureBias", 0.0f, new ConfigDescription("Auto exposure target brightness bias (EV).", new AcceptableValueRange<float>(-1.5f, 1.5f)));
             _cfgAutoExpMinEv = Config.Bind("Exposure", "AutoExposureMinEv", -1.2f, new ConfigDescription("Minimum auto exposure EV offset.", new AcceptableValueRange<float>(-3f, 0f)));
             _cfgAutoExpMaxEv = Config.Bind("Exposure", "AutoExposureMaxEv", 0.65f, new ConfigDescription("Maximum auto exposure EV offset.", new AcceptableValueRange<float>(0f, 2f)));
@@ -94,28 +100,36 @@ namespace TSCustomLut
             _cfgLocalHighlightCompress = Config.Bind("Exposure", "LocalHighlightCompress", 0.35f, new ConfigDescription("Local highlight compression strength.", new AcceptableValueRange<float>(0f, 1f)));
         }
 
-        private LutState LoadStateFromConfig() => new LutState
+        private LutState LoadStateFromConfig()
         {
-            Enabled = _cfgEnabled.Value,
-            Tonemapper = Enum.IsDefined(typeof(TonemapperMode), _cfgTonemapper.Value) ? _cfgTonemapper.Value : TonemapperMode.AgXBase,
-            SelectedLutName = _cfgLutName.Value ?? "None",
-            LutIntensity = Mathf.Clamp01(_cfgLutIntensity.Value),
-            Exposure = Mathf.Clamp(_cfgExposure.Value, -2.5f, 2.5f),
-            Temperature = Mathf.Clamp(_cfgTemperature.Value, -1f, 1f),
-            Tint = Mathf.Clamp(_cfgTint.Value, -1f, 1f),
-            Contrast = Mathf.Clamp(_cfgContrast.Value, 0.5f, 1.8f),
-            Saturation = Mathf.Clamp(_cfgSaturation.Value, 0f, 2f),
-            Gamma = Mathf.Clamp(_cfgGamma.Value, 0.5f, 1.8f),
-            AutoExposureEnabled = _cfgAutoExp.Value,
-            AutoExposureSpeed = Mathf.Clamp(_cfgAutoExpSpeed.Value, 0.3f, 6f),
-            AutoExposureBias = Mathf.Clamp(_cfgAutoExpBias.Value, -1.5f, 1.5f),
-            AutoExposureMinEv = Mathf.Clamp(_cfgAutoExpMinEv.Value, -3f, 0f),
-            AutoExposureMaxEv = Mathf.Clamp(_cfgAutoExpMaxEv.Value, 0f, 2f),
-            LocalExposureEnabled = _cfgLocalExp.Value,
-            LocalShadowLift = Mathf.Clamp01(_cfgLocalShadowLift.Value),
-            LocalHighlightCompress = Mathf.Clamp01(_cfgLocalHighlightCompress.Value),
-            Language = string.Equals(_cfgLanguage.Value, "RU", StringComparison.OrdinalIgnoreCase) ? "RU" : "EN"
-        };
+            float lowPct = Mathf.Clamp(_cfgAutoExpLowPct.Value, 0f, 0.85f);
+            float highPct = Mathf.Clamp(_cfgAutoExpHighPct.Value, lowPct + 0.05f, 1f);
+            return new LutState
+            {
+                Enabled = _cfgEnabled.Value,
+                Tonemapper = Enum.IsDefined(typeof(TonemapperMode), _cfgTonemapper.Value) ? _cfgTonemapper.Value : TonemapperMode.AgXBase,
+                SelectedLutName = _cfgLutName.Value ?? "None",
+                LutIntensity = Mathf.Clamp01(_cfgLutIntensity.Value),
+                Exposure = Mathf.Clamp(_cfgExposure.Value, -2.5f, 2.5f),
+                Temperature = Mathf.Clamp(_cfgTemperature.Value, -1f, 1f),
+                Tint = Mathf.Clamp(_cfgTint.Value, -1f, 1f),
+                Contrast = Mathf.Clamp(_cfgContrast.Value, 0.5f, 1.8f),
+                Saturation = Mathf.Clamp(_cfgSaturation.Value, 0f, 2f),
+                Gamma = Mathf.Clamp(_cfgGamma.Value, 0.5f, 1.8f),
+                AutoExposureEnabled = _cfgAutoExp.Value,
+                AutoExposureSpeedBright = Mathf.Clamp(_cfgAutoExpSpeedBright.Value, 0.3f, 8f),
+                AutoExposureSpeedDark = Mathf.Clamp(_cfgAutoExpSpeedDark.Value, 0.2f, 6f),
+                AutoExposureLowPct = lowPct,
+                AutoExposureHighPct = highPct,
+                AutoExposureBias = Mathf.Clamp(_cfgAutoExpBias.Value, -1.5f, 1.5f),
+                AutoExposureMinEv = Mathf.Clamp(_cfgAutoExpMinEv.Value, -3f, 0f),
+                AutoExposureMaxEv = Mathf.Clamp(_cfgAutoExpMaxEv.Value, 0f, 2f),
+                LocalExposureEnabled = _cfgLocalExp.Value,
+                LocalShadowLift = Mathf.Clamp01(_cfgLocalShadowLift.Value),
+                LocalHighlightCompress = Mathf.Clamp01(_cfgLocalHighlightCompress.Value),
+                Language = string.Equals(_cfgLanguage.Value, "RU", StringComparison.OrdinalIgnoreCase) ? "RU" : "EN"
+            };
+        }
 
         private void SaveStateToConfig()
         {
@@ -131,7 +145,10 @@ namespace TSCustomLut
             _cfgSaturation.Value = _state.Saturation;
             _cfgGamma.Value = _state.Gamma;
             _cfgAutoExp.Value = _state.AutoExposureEnabled;
-            _cfgAutoExpSpeed.Value = _state.AutoExposureSpeed;
+            _cfgAutoExpSpeedBright.Value = _state.AutoExposureSpeedBright;
+            _cfgAutoExpSpeedDark.Value = _state.AutoExposureSpeedDark;
+            _cfgAutoExpLowPct.Value = _state.AutoExposureLowPct;
+            _cfgAutoExpHighPct.Value = _state.AutoExposureHighPct;
             _cfgAutoExpBias.Value = _state.AutoExposureBias;
             _cfgAutoExpMinEv.Value = _state.AutoExposureMinEv;
             _cfgAutoExpMaxEv.Value = _state.AutoExposureMaxEv;

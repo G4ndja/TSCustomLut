@@ -1,6 +1,6 @@
 {
   "name": "TSCustomLut",
-  "version_number": "0.6.0",
+  "version_number": "0.7.0",
   "website_url": "https://github.com/G4ndja/TSCustomLut",
   "description": "Client-side HDR tonemapping (AgX, ACES), GPU Auto/Local Exposure, and custom 3D LUT (.cube / .png) color grading for TaleSpire.",
   "dependencies": [
