@@ -33,8 +33,9 @@ namespace TSCustomLut
         public float AutoExposureMaxEv = 0.65f;
 
         public bool LocalExposureEnabled = false;
-        public float LocalShadowLift = 0.40f;
-        public float LocalHighlightCompress = 0.35f;
+        public float LocalShadowLift = 0.45f;
+        public float LocalHighlightCompress = 0.40f;
+        public float LocalDetail = 1.0f;
 
         public bool SplitScreen = false;
         public float SplitPosition = 0.5f;
@@ -58,8 +59,9 @@ namespace TSCustomLut
             AutoExposureBias = 0.0f;
             AutoExposureMinEv = -1.2f;
             AutoExposureMaxEv = 0.65f;
-            LocalShadowLift = 0.40f;
-            LocalHighlightCompress = 0.35f;
+            LocalShadowLift = 0.45f;
+            LocalHighlightCompress = 0.40f;
+            LocalDetail = 1.0f;
         }
     }
 }

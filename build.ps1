@@ -41,6 +41,7 @@ if ($RebuildShader -or -not (Test-Path -LiteralPath $BundleOut)) {
     New-Item -ItemType Directory -Path (Join-Path $tmpProj 'Assets\Editor') -Force | Out-Null
     Copy-Item (Join-Path $Root 'shader\TSCustomLut.shader') (Join-Path $tmpProj 'Assets\TSCustomLut.shader')
     Copy-Item (Join-Path $Root 'shader\TSCustomLutHistogram.compute') (Join-Path $tmpProj 'Assets\TSCustomLutHistogram.compute')
+    Copy-Item (Join-Path $Root 'shader\TSCustomLutBilateral.compute') (Join-Path $tmpProj 'Assets\TSCustomLutBilateral.compute')
     Copy-Item (Join-Path $Root 'shader\BuildLutShader.cs') (Join-Path $tmpProj 'Assets\Editor\BuildLutShader.cs')
 
     $logFile = Join-Path $tmpProj 'unity-build.log'

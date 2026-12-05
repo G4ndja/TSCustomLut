@@ -45,6 +45,10 @@ namespace TSCustomLut
         private const string ShaderName = "Hidden/TSCustomLut/ColorGrading";
         private const CameraEvent FallbackEvent = CameraEvent.AfterImageEffects;
         private const int HistogramBins = 64;
+        private const int BilateralW = 32;
+        private const int BilateralH = 18;
+        private const int BilateralD = 16;
+        private const int BilateralTotal = BilateralW * BilateralH * BilateralD;
 
         private static readonly int IdTonemapper = Shader.PropertyToID("_Tonemapper");
         private static readonly int IdExposure = Shader.PropertyToID("_Exposure");
@@ -66,8 +70,11 @@ namespace TSCustomLut
         private static readonly int IdAutoExpMaxEv = Shader.PropertyToID("_AutoExposureMaxEv");
         private static readonly int IdAutoExpBias = Shader.PropertyToID("_AutoExposureBias");
         private static readonly int IdLocalExpEnabled = Shader.PropertyToID("_LocalExposureEnabled");
+        private static readonly int IdUseBilateralGrid = Shader.PropertyToID("_UseBilateralGrid");
         private static readonly int IdLocalShadowLift = Shader.PropertyToID("_LocalShadowLift");
         private static readonly int IdLocalHighlightCompress = Shader.PropertyToID("_LocalHighlightCompress");
+        private static readonly int IdLocalDetail = Shader.PropertyToID("_LocalDetail");
+        private static readonly int IdBilateralGridTex = Shader.PropertyToID("_BilateralGridTex");
 
         private static readonly int IdBlurDir = Shader.PropertyToID("_BlurDir");
         private static readonly int IdPrevAdaptedTex = Shader.PropertyToID("_PrevAdaptedTex");
@@ -75,7 +82,7 @@ namespace TSCustomLut
         private static readonly int IdLocalLumaTex = Shader.PropertyToID("_LocalLumaTex");
         private static readonly int IdAdaptedLumaTex = Shader.PropertyToID("_AdaptedLumaTex");
 
-        // Compute Histogram shader property IDs
+        // Compute Histogram & Bilateral Grid property IDs
         private static readonly int IdLogLumaTex = Shader.PropertyToID("_LogLumaTex");
         private static readonly int IdHistogramBuffer = Shader.PropertyToID("_HistogramBuffer");
         private static readonly int IdAdaptedStateBuffer = Shader.PropertyToID("_AdaptedStateBuffer");
@@ -86,6 +93,10 @@ namespace TSCustomLut
         private static readonly int IdAdaptFactorBright = Shader.PropertyToID("_AdaptFactorBright");
         private static readonly int IdAdaptFactorDark = Shader.PropertyToID("_AdaptFactorDark");
         private static readonly int IdForceSnap = Shader.PropertyToID("_ForceSnap");
+        private static readonly int IdGridRawBuffer = Shader.PropertyToID("_GridRawBuffer");
+        private static readonly int IdGridPingBuffer = Shader.PropertyToID("_GridPingBuffer");
+        private static readonly int IdGridPongBuffer = Shader.PropertyToID("_GridPongBuffer");
+        private static readonly int IdBilateralGridUAV = Shader.PropertyToID("_BilateralGridUAV");
 
         private static readonly int IdTempRT = Shader.PropertyToID("_TSCustomLutTempRT");
         private static readonly int IdLumaA = Shader.PropertyToID("_TSCustomLutLumaA");
@@ -128,6 +139,19 @@ namespace TSCustomLut
         private ComputeBuffer _histogramBuffer;
         private ComputeBuffer _adaptedStateBuffer;
         private RenderTexture _adaptedUavRT;
+
+        // 3D Bilateral Grid Compute resources (32 x 18 x 16)
+        private ComputeShader _bilateralCs;
+        private int _kernelGridClear = -1;
+        private int _kernelGridSplat = -1;
+        private int _kernelGridBlurX = -1;
+        private int _kernelGridBlurY = -1;
+        private int _kernelGridBlurZ = -1;
+        private bool _useBilateralGrid;
+        private ComputeBuffer _gridRawBuffer;
+        private ComputeBuffer _gridPingBuffer;
+        private ComputeBuffer _gridPongBuffer;
+        private RenderTexture _bilateralGridRT;
 
         // Fragment fallback resources (only used if compute shaders are unsupported or camera has no PPv2)
         private CommandBuffer _fallbackCmdSimple;
@@ -212,6 +236,7 @@ namespace TSCustomLut
 
                 _material = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
                 TryInitComputeHistogram();
+                TryInitBilateralGrid();
                 InitFallbackBuffers();
             }
             catch (Exception ex)
@@ -254,6 +279,58 @@ namespace TSCustomLut
                 _log?.LogWarning($"Compute histogram init failed, falling back to fragment adaptation: {ex.Message}");
                 ReleaseComputeResources();
             }
+        }
+
+        private void TryInitBilateralGrid()
+        {
+            if (!SystemInfo.supportsComputeShaders || !SystemInfo.supports3DTextures)
+                return;
+
+            try
+            {
+                _bilateralCs = _bundle.LoadAsset<ComputeShader>("Assets/TSCustomLutBilateral.compute");
+                if (_bilateralCs == null) return;
+
+                if (!_bilateralCs.HasKernel("CSClearGrid") ||
+                    !_bilateralCs.HasKernel("CSSplatGrid") ||
+                    !_bilateralCs.HasKernel("CSBlurX") ||
+                    !_bilateralCs.HasKernel("CSBlurY") ||
+                    !_bilateralCs.HasKernel("CSBlurZAndWrite"))
+                    return;
+
+                _kernelGridClear = _bilateralCs.FindKernel("CSClearGrid");
+                _kernelGridSplat = _bilateralCs.FindKernel("CSSplatGrid");
+                _kernelGridBlurX = _bilateralCs.FindKernel("CSBlurX");
+                _kernelGridBlurY = _bilateralCs.FindKernel("CSBlurY");
+                _kernelGridBlurZ = _bilateralCs.FindKernel("CSBlurZAndWrite");
+
+                _gridRawBuffer = new ComputeBuffer(BilateralTotal * 2, sizeof(uint));
+                _gridPingBuffer = new ComputeBuffer(BilateralTotal, sizeof(float) * 2);
+                _gridPongBuffer = new ComputeBuffer(BilateralTotal, sizeof(float) * 2);
+                _bilateralGridRT = CreateBilateralGridRT();
+                _useBilateralGrid = true;
+                _log?.LogInfo($"Initialized 3D Bilateral Grid Local Exposure ({BilateralW}x{BilateralH}x{BilateralD}).");
+            }
+            catch (Exception ex)
+            {
+                _log?.LogWarning($"Bilateral Grid init failed, falling back to 2D blur Local Exposure: {ex.Message}");
+                ReleaseBilateralResources();
+            }
+        }
+
+        private static RenderTexture CreateBilateralGridRT()
+        {
+            var rt = new RenderTexture(BilateralW, BilateralH, 0, RenderTextureFormat.RFloat)
+            {
+                dimension = TextureDimension.Tex3D,
+                volumeDepth = BilateralD,
+                enableRandomWrite = true,
+                filterMode = FilterMode.Bilinear,
+                wrapMode = TextureWrapMode.Clamp,
+                hideFlags = HideFlags.HideAndDontSave
+            };
+            rt.Create();
+            return rt;
         }
 
         private void InitFallbackBuffers()
@@ -318,6 +395,46 @@ namespace TSCustomLut
                     _adaptationSeeded = false;
                 }
             }
+
+            if (_needLocalBlur && _useBilateralGrid)
+            {
+                if (_bilateralGridRT == null || !_bilateralGridRT.IsCreated())
+                {
+                    if (_bilateralGridRT != null) { _bilateralGridRT.Release(); Object.Destroy(_bilateralGridRT); }
+                    _bilateralGridRT = CreateBilateralGridRT();
+                }
+            }
+        }
+
+        private void DispatchBilateralGrid(CommandBuffer cmd, int lumaW, int lumaH)
+        {
+            cmd.SetComputeBufferParam(_bilateralCs, _kernelGridClear, IdGridRawBuffer, _gridRawBuffer);
+            cmd.DispatchCompute(_bilateralCs, _kernelGridClear, (BilateralTotal + 63) / 64, 1, 1);
+
+            _lumaSizeParam[0] = lumaW;
+            _lumaSizeParam[1] = lumaH;
+            cmd.SetComputeTextureParam(_bilateralCs, _kernelGridSplat, IdLogLumaTex, IdLumaA);
+            cmd.SetComputeBufferParam(_bilateralCs, _kernelGridSplat, IdGridRawBuffer, _gridRawBuffer);
+            cmd.SetComputeIntParams(_bilateralCs, IdLogLumaSize, _lumaSizeParam);
+            cmd.DispatchCompute(_bilateralCs, _kernelGridSplat, (lumaW + 7) / 8, (lumaH + 7) / 8, 1);
+
+            int gx = (BilateralW + 7) / 8;
+            int gy = (BilateralH + 3) / 4;
+            int gz = (BilateralD + 1) / 2;
+
+            cmd.SetComputeBufferParam(_bilateralCs, _kernelGridBlurX, IdGridRawBuffer, _gridRawBuffer);
+            cmd.SetComputeBufferParam(_bilateralCs, _kernelGridBlurX, IdGridPingBuffer, _gridPingBuffer);
+            cmd.DispatchCompute(_bilateralCs, _kernelGridBlurX, gx, gy, gz);
+
+            cmd.SetComputeBufferParam(_bilateralCs, _kernelGridBlurY, IdGridPingBuffer, _gridPingBuffer);
+            cmd.SetComputeBufferParam(_bilateralCs, _kernelGridBlurY, IdGridPongBuffer, _gridPongBuffer);
+            cmd.DispatchCompute(_bilateralCs, _kernelGridBlurY, gx, gy, gz);
+
+            cmd.SetComputeBufferParam(_bilateralCs, _kernelGridBlurZ, IdGridPongBuffer, _gridPongBuffer);
+            cmd.SetComputeTextureParam(_bilateralCs, _kernelGridBlurZ, IdBilateralGridUAV, _bilateralGridRT);
+            cmd.DispatchCompute(_bilateralCs, _kernelGridBlurZ, gx, gy, gz);
+
+            cmd.SetGlobalTexture(IdBilateralGridTex, _bilateralGridRT);
         }
 
         private void AppendBlurPasses(CommandBuffer cmd, int lumaW, int lumaH)
@@ -385,18 +502,27 @@ namespace TSCustomLut
                 cmd.SetComputeIntParam(_histogramCs, IdForceSnap, _forceSnap ? 1 : 0);
                 cmd.DispatchCompute(_histogramCs, _kernelAdapt, 1, 1, 1);
 
-                // 3. Only run 4 Gaussian blur passes when Local Exposure is enabled
+                // 3. Local Exposure: 3D Bilateral Grid (zero halos) or 2D Gaussian fallback
+                bool used2DBlur = false;
                 if (_needLocalBlur)
                 {
-                    AppendBlurPasses(cmd, lumaW, lumaH);
-                    cmd.SetGlobalTexture(IdLocalLumaTex, IdLumaA);
+                    if (_useBilateralGrid)
+                    {
+                        DispatchBilateralGrid(cmd, lumaW, lumaH);
+                    }
+                    else
+                    {
+                        AppendBlurPasses(cmd, lumaW, lumaH);
+                        cmd.SetGlobalTexture(IdLocalLumaTex, IdLumaA);
+                        used2DBlur = true;
+                    }
                 }
 
                 // 4. Main HDR color grading pass
                 cmd.SetGlobalTexture(IdAdaptedLumaTex, _adaptedUavRT);
                 cmd.Blit(source, destination, _material, 0);
 
-                if (_needLocalBlur)
+                if (used2DBlur)
                     cmd.ReleaseTemporaryRT(IdLumaB);
                 cmd.ReleaseTemporaryRT(IdLumaA);
             }
@@ -569,8 +695,10 @@ namespace TSCustomLut
             _material.SetFloat(IdAutoExpMaxEv, state.AutoExposureMaxEv);
             _material.SetFloat(IdAutoExpBias, state.AutoExposureBias);
             _material.SetFloat(IdLocalExpEnabled, state.LocalExposureEnabled ? 1f : 0f);
+            _material.SetFloat(IdUseBilateralGrid, (ppv2Ready && _useComputeHistogram && _useBilateralGrid) ? 1f : 0f);
             _material.SetFloat(IdLocalShadowLift, state.LocalShadowLift);
             _material.SetFloat(IdLocalHighlightCompress, state.LocalHighlightCompress);
+            _material.SetFloat(IdLocalDetail, state.LocalDetail);
             _material.SetFloat(IdAdaptFactor, fallbackAdapt);
 
             if (activeLut != null && activeLut.Texture != null && activeLut.Size > 1)
@@ -615,12 +743,23 @@ namespace TSCustomLut
             if (_adaptedUavRT != null) { _adaptedUavRT.Release(); Object.Destroy(_adaptedUavRT); _adaptedUavRT = null; }
         }
 
+        private void ReleaseBilateralResources()
+        {
+            _useBilateralGrid = false;
+            _bilateralCs = null;
+            if (_gridRawBuffer != null) { _gridRawBuffer.Release(); _gridRawBuffer = null; }
+            if (_gridPingBuffer != null) { _gridPingBuffer.Release(); _gridPingBuffer = null; }
+            if (_gridPongBuffer != null) { _gridPongBuffer.Release(); _gridPongBuffer = null; }
+            if (_bilateralGridRT != null) { _bilateralGridRT.Release(); Object.Destroy(_bilateralGridRT); _bilateralGridRT = null; }
+        }
+
         public void Dispose()
         {
             if (ActiveInstance == this) ActiveInstance = null;
             _usingPPv2 = false;
             DetachFallback();
             ReleaseComputeResources();
+            ReleaseBilateralResources();
             if (_fallbackCmdSimple != null) { _fallbackCmdSimple.Dispose(); _fallbackCmdSimple = null; }
             if (_fallbackCmdExposure != null) { _fallbackCmdExposure.Dispose(); _fallbackCmdExposure = null; }
             if (_adaptedPrev != null) { _adaptedPrev.Release(); Object.Destroy(_adaptedPrev); _adaptedPrev = null; }

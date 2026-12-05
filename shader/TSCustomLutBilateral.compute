@@ -1,0 +1,180 @@
+#pragma kernel CSClearGrid
+#pragma kernel CSSplatGrid
+#pragma kernel CSBlurX
+#pragma kernel CSBlurY
+#pragma kernel CSBlurZAndWrite
+
+// Real-time 3D Bilateral Grid Local Exposure (Chen et al., MIT CSAIL / UE5 LocalExposureMethod.BILATERAL).
+// Grid dimensions: 32 x 18 x 16 = 9,216 voxels (~72 KB in L2 cache).
+// Uses fixed-point uint atomics for race-free splatting, separable 3D Gaussian blur in homogeneous
+// (sumLogLuma, weight) coordinates, and outputs a hardware-interpolated 3D RFloat texture for 1-fetch slicing.
+
+#define GRID_W 32
+#define GRID_H 18
+#define GRID_D 16
+#define GRID_TOTAL 9216
+
+#define LOG_LUMA_MIN -10.0
+#define LOG_LUMA_RANGE 16.0
+#define INV_LOG_LUMA_RANGE 0.0625
+#define FIXED_SCALE 1024.0
+#define INV_FIXED_SCALE (1.0 / 1024.0)
+
+Texture2D<float4> _LogLumaTex;
+uint2 _LogLumaSize;
+
+// Raw atomic splat buffer: 2 uints per voxel => [idx*2 + 0] = sum(normLuma * 1024 * weight), [idx*2 + 1] = sum(weight)
+RWStructuredBuffer<uint> _GridRawBuffer;
+RWStructuredBuffer<float2> _GridPingBuffer;
+RWStructuredBuffer<float2> _GridPongBuffer;
+RWTexture3D<float> _BilateralGridUAV;
+
+uint VoxelIndex(uint x, uint y, uint z)
+{
+    return (z * GRID_H + y) * GRID_W + x;
+}
+
+[numthreads(64, 1, 1)]
+void CSClearGrid(uint tid : SV_DispatchThreadID)
+{
+    if (tid < GRID_TOTAL)
+    {
+        _GridRawBuffer[tid * 2] = 0;
+        _GridRawBuffer[tid * 2 + 1] = 0;
+    }
+}
+
+[numthreads(8, 8, 1)]
+void CSSplatGrid(uint3 dispatchId : SV_DispatchThreadID)
+{
+    if (dispatchId.x >= _LogLumaSize.x || dispatchId.y >= _LogLumaSize.y)
+        return;
+
+    float logLuma = _LogLumaTex.Load(int3(dispatchId.xy, 0)).r;
+    if (!(logLuma >= -12.0 && logLuma <= 8.0))
+        return;
+
+    float normLuma = saturate((logLuma - LOG_LUMA_MIN) * INV_LOG_LUMA_RANGE);
+
+    // Map pixel to grid (x, y) and linear-interpolated depth slices (z0, z1)
+    uint gx = min((uint)(GRID_W - 1), (dispatchId.x * GRID_W) / max(_LogLumaSize.x, 1u));
+    uint gy = min((uint)(GRID_H - 1), (dispatchId.y * GRID_H) / max(_LogLumaSize.y, 1u));
+
+    float fz = normLuma * (float)(GRID_D - 1);
+    uint z0 = min((uint)(GRID_D - 1), (uint)floor(fz));
+    uint z1 = min((uint)(GRID_D - 1), z0 + 1u);
+    float fracZ = saturate(fz - (float)z0);
+
+    // Quantize Z weights into 16 sub-steps (max sum well below uint32 limit)
+    uint w1 = (uint)round(fracZ * 16.0);
+    uint w0 = 16u - w1;
+
+    if (w0 > 0u)
+    {
+        uint idx0 = VoxelIndex(gx, gy, z0) * 2u;
+        uint qVal0 = (uint)round(normLuma * FIXED_SCALE * (float)w0);
+        InterlockedAdd(_GridRawBuffer[idx0], qVal0);
+        InterlockedAdd(_GridRawBuffer[idx0 + 1u], w0);
+    }
+
+    if (w1 > 0u)
+    {
+        uint idx1 = VoxelIndex(gx, gy, z1) * 2u;
+        uint qVal1 = (uint)round(normLuma * FIXED_SCALE * (float)w1);
+        InterlockedAdd(_GridRawBuffer[idx1], qVal1);
+        InterlockedAdd(_GridRawBuffer[idx1 + 1u], w1);
+    }
+}
+
+float2 LoadRawVoxel(int x, int y, int z)
+{
+    uint cx = (uint)clamp(x, 0, GRID_W - 1);
+    uint cy = (uint)clamp(y, 0, GRID_H - 1);
+    uint cz = (uint)clamp(z, 0, GRID_D - 1);
+    uint idx = VoxelIndex(cx, cy, cz) * 2u;
+    float sumNorm = (float)_GridRawBuffer[idx] * INV_FIXED_SCALE;
+    float weight = (float)_GridRawBuffer[idx + 1u];
+    return float2(sumNorm, weight);
+}
+
+[numthreads(8, 4, 2)]
+void CSBlurX(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= GRID_W || id.y >= GRID_H || id.z >= GRID_D)
+        return;
+
+    int x = (int)id.x;
+    int y = (int)id.y;
+    int z = (int)id.z;
+
+    // 5-tap binomial Gaussian [1, 4, 6, 4, 1] / 16
+    float2 acc =
+        LoadRawVoxel(x - 2, y, z) * 0.0625 +
+        LoadRawVoxel(x - 1, y, z) * 0.2500 +
+        LoadRawVoxel(x,     y, z) * 0.3750 +
+        LoadRawVoxel(x + 1, y, z) * 0.2500 +
+        LoadRawVoxel(x + 2, y, z) * 0.0625;
+
+    _GridPingBuffer[VoxelIndex(id.x, id.y, id.z)] = acc;
+}
+
+float2 LoadPing(int x, int y, int z)
+{
+    uint cx = (uint)clamp(x, 0, GRID_W - 1);
+    uint cy = (uint)clamp(y, 0, GRID_H - 1);
+    uint cz = (uint)clamp(z, 0, GRID_D - 1);
+    return _GridPingBuffer[VoxelIndex(cx, cy, cz)];
+}
+
+[numthreads(8, 4, 2)]
+void CSBlurY(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= GRID_W || id.y >= GRID_H || id.z >= GRID_D)
+        return;
+
+    int x = (int)id.x;
+    int y = (int)id.y;
+    int z = (int)id.z;
+
+    float2 acc =
+        LoadPing(x, y - 2, z) * 0.0625 +
+        LoadPing(x, y - 1, z) * 0.2500 +
+        LoadPing(x, y,     z) * 0.3750 +
+        LoadPing(x, y + 1, z) * 0.2500 +
+        LoadPing(x, y + 2, z) * 0.0625;
+
+    _GridPongBuffer[VoxelIndex(id.x, id.y, id.z)] = acc;
+}
+
+float2 LoadPong(int x, int y, int z)
+{
+    uint cx = (uint)clamp(x, 0, GRID_W - 1);
+    uint cy = (uint)clamp(y, 0, GRID_H - 1);
+    uint cz = (uint)clamp(z, 0, GRID_D - 1);
+    return _GridPongBuffer[VoxelIndex(cx, cy, cz)];
+}
+
+[numthreads(8, 4, 2)]
+void CSBlurZAndWrite(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= GRID_W || id.y >= GRID_H || id.z >= GRID_D)
+        return;
+
+    int x = (int)id.x;
+    int y = (int)id.y;
+    int z = (int)id.z;
+
+    // Gentle 3-tap blur along luminance Z [0.25, 0.50, 0.25] keeps high-contrast edges razor sharp
+    // (torches & sunlit roofs stay separated from adjacent dark stone walls => zero halos).
+    float2 acc =
+        LoadPong(x, y, z - 1) * 0.25 +
+        LoadPong(x, y, z)     * 0.50 +
+        LoadPong(x, y, z + 1) * 0.25;
+
+    float sliceCenterLog = LOG_LUMA_MIN + ((float)id.z / (float)(GRID_D - 1)) * LOG_LUMA_RANGE;
+    float baseLogLuma = (acc.y > 1e-4)
+        ? (LOG_LUMA_MIN + saturate(acc.x / acc.y) * LOG_LUMA_RANGE)
+        : sliceCenterLog;
+
+    _BilateralGridUAV[id] = baseLogLuma;
+}

@@ -79,7 +79,7 @@ namespace TSCustomLut
             float desiredHeight = 648f;
             if (_state.SplitScreen) desiredHeight += 28f;
             if (_state.AutoExposureEnabled) desiredHeight += 178f;
-            if (_state.LocalExposureEnabled) desiredHeight += 58f;
+            if (_state.LocalExposureEnabled) desiredHeight += 82f;
             float maxHeight = Mathf.Max(320f, Screen.height - 60f);
             _windowRect.height = Mathf.Min(desiredHeight, maxHeight);
 
@@ -213,6 +213,7 @@ namespace TSCustomLut
                 GUILayout.Space(3f);
                 changed |= DrawSlider(T("Shadow Lift", "Подъём теней"), ref _state.LocalShadowLift, 0f, 1f, "P0");
                 changed |= DrawSlider(T("Highlight Comp.", "Сжатие светов"), ref _state.LocalHighlightCompress, 0f, 1f, "P0");
+                changed |= DrawSlider(T("Detail Clarity", "Чёткость деталей"), ref _state.LocalDetail, 0.5f, 1.5f, "0.00");
             }
             GUILayout.EndVertical();
 

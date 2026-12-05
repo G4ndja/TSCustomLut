@@ -46,6 +46,7 @@ Shader "Hidden/TSCustomLut/ColorGrading"
             #pragma target 3.0
 
             sampler3D _LutTex;
+            sampler3D _BilateralGridTex;
             sampler2D _LocalLumaTex;
             sampler2D _AdaptedLumaTex;
 
@@ -68,8 +69,10 @@ Shader "Hidden/TSCustomLut/ColorGrading"
             float _AutoExposureMaxEv;
             float _AutoExposureBias;
             float _LocalExposureEnabled;
+            float _UseBilateralGrid;
             float _LocalShadowLift;
             float _LocalHighlightCompress;
+            float _LocalDetail;
 
             float3 LinearToSRGBCustom(float3 c)
             {
@@ -215,20 +218,55 @@ Shader "Hidden/TSCustomLut/ColorGrading"
 
                 if (_LocalExposureEnabled > 0.5)
                 {
-                    float localLogLuma = tex2D(_LocalLumaTex, i.uv).r;
-                    float diff = localLogLuma - adaptedLogLuma;
-                    if (diff < 0.0)
+                    if (_UseBilateralGrid > 0.5)
                     {
-                        // Deadzone (-0.35 EV) + deep-black toe protection keeps overcast wood/interiors rich
-                        // while still lifting truly crushed deep shadows (under awnings, cliffs, dark corners).
-                        float shadowExcess = max(0.0, -diff - 0.35);
-                        float blackProtect = smoothstep(-9.0, -4.8, localLogLuma);
-                        totalEv += clamp(shadowExcess * _LocalShadowLift * 0.50 * blackProtect, 0.0, 1.15);
+                        // True 3D Bilateral Grid Local Exposure (UE5 Base/Detail decomposition — zero halos):
+                        // Slice edge-preserving base log-luminance at (uv.x, uv.y, normPixelLogLuma).
+                        float pixLuma = dot(col, float3(0.2126, 0.7152, 0.0722));
+                        float pixLogLuma = clamp(log2(max(pixLuma, 1e-4)), -10.0, 6.0);
+                        float normZ = saturate((pixLogLuma + 10.0) * 0.0625);
+                        float3 gridUv = float3(i.uv.x, i.uv.y, normZ * (15.0 / 16.0) + (0.5 / 16.0));
+                        float baseLogLuma = tex3D(_BilateralGridTex, gridUv).r;
+                        if (!(baseLogLuma >= -12.0 && baseLogLuma <= 8.0))
+                            baseLogLuma = pixLogLuma;
+
+                        float detailLogLuma = pixLogLuma - baseLogLuma;
+                        float baseDiff = baseLogLuma - adaptedLogLuma;
+                        float baseAdjust = 0.0;
+
+                        if (baseDiff < 0.0)
+                        {
+                            // Deadzone (-0.25 EV) + deep-black toe protection keeps overcast interiors rich
+                            float shadowExcess = max(0.0, -baseDiff - 0.25);
+                            float blackProtect = smoothstep(-9.5, -5.0, baseLogLuma);
+                            baseAdjust = clamp(shadowExcess * _LocalShadowLift * 0.72 * blackProtect, 0.0, 1.8);
+                        }
+                        else
+                        {
+                            float highExcess = max(0.0, baseDiff - 0.20);
+                            baseAdjust = -clamp(highExcess * _LocalHighlightCompress * 0.72, 0.0, 1.8);
+                        }
+
+                        // Apply contrast compression strictly to base layer; preserve or enhance high-frequency detail
+                        float detailAdjust = clamp(detailLogLuma * (_LocalDetail - 1.0), -0.8, 0.8);
+                        totalEv += clamp(baseAdjust + detailAdjust, -2.0, 2.0);
                     }
                     else
                     {
-                        float highExcess = max(0.0, diff - 0.25);
-                        totalEv -= clamp(highExcess * _LocalHighlightCompress * 0.55, 0.0, 1.4);
+                        // 2D Gaussian fallback (when Compute Shaders are unavailable)
+                        float localLogLuma = tex2D(_LocalLumaTex, i.uv).r;
+                        float diff = localLogLuma - adaptedLogLuma;
+                        if (diff < 0.0)
+                        {
+                            float shadowExcess = max(0.0, -diff - 0.35);
+                            float blackProtect = smoothstep(-9.0, -4.8, localLogLuma);
+                            totalEv += clamp(shadowExcess * _LocalShadowLift * 0.50 * blackProtect, 0.0, 1.15);
+                        }
+                        else
+                        {
+                            float highExcess = max(0.0, diff - 0.25);
+                            totalEv -= clamp(highExcess * _LocalHighlightCompress * 0.55, 0.0, 1.4);
+                        }
                     }
                 }
 

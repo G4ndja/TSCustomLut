@@ -14,7 +14,7 @@ namespace TSCustomLut
     {
         public const string PluginGuid = "com.g4ndja.tscustomlut";
         public const string PluginName = "TSCustomLut";
-        public const string PluginVersion = "0.7.0";
+        public const string PluginVersion = "0.8.0";
 
         private const float ConfigSaveDebounceSeconds = 0.4f;
 
@@ -40,6 +40,7 @@ namespace TSCustomLut
         private ConfigEntry<bool> _cfgLocalExp;
         private ConfigEntry<float> _cfgLocalShadowLift;
         private ConfigEntry<float> _cfgLocalHighlightCompress;
+        private ConfigEntry<float> _cfgLocalDetail;
         private ConfigEntry<string> _cfgLanguage;
 
         private LutState _state;
@@ -95,9 +96,10 @@ namespace TSCustomLut
             _cfgAutoExpBias = Config.Bind("Exposure", "AutoExposureBias", 0.0f, new ConfigDescription("Auto exposure target brightness bias (EV).", new AcceptableValueRange<float>(-1.5f, 1.5f)));
             _cfgAutoExpMinEv = Config.Bind("Exposure", "AutoExposureMinEv", -1.2f, new ConfigDescription("Minimum auto exposure EV offset.", new AcceptableValueRange<float>(-3f, 0f)));
             _cfgAutoExpMaxEv = Config.Bind("Exposure", "AutoExposureMaxEv", 0.65f, new ConfigDescription("Maximum auto exposure EV offset.", new AcceptableValueRange<float>(0f, 2f)));
-            _cfgLocalExp = Config.Bind("Exposure", "LocalExposure", false, "Enable local exposure (shadow lift / highlight compression).");
-            _cfgLocalShadowLift = Config.Bind("Exposure", "LocalShadowLift", 0.40f, new ConfigDescription("Local shadow lift strength.", new AcceptableValueRange<float>(0f, 1f)));
-            _cfgLocalHighlightCompress = Config.Bind("Exposure", "LocalHighlightCompress", 0.35f, new ConfigDescription("Local highlight compression strength.", new AcceptableValueRange<float>(0f, 1f)));
+            _cfgLocalExp = Config.Bind("Exposure", "LocalExposure", false, "Enable 3D Bilateral Grid local exposure (shadow lift / highlight compression).");
+            _cfgLocalShadowLift = Config.Bind("Exposure", "LocalShadowLift", 0.45f, new ConfigDescription("Local shadow lift strength.", new AcceptableValueRange<float>(0f, 1f)));
+            _cfgLocalHighlightCompress = Config.Bind("Exposure", "LocalHighlightCompress", 0.40f, new ConfigDescription("Local highlight compression strength.", new AcceptableValueRange<float>(0f, 1f)));
+            _cfgLocalDetail = Config.Bind("Exposure", "LocalDetail", 1.0f, new ConfigDescription("Bilateral Grid micro-detail clarity (1.0 = neutral).", new AcceptableValueRange<float>(0.5f, 1.5f)));
         }
 
         private LutState LoadStateFromConfig()
@@ -127,6 +129,7 @@ namespace TSCustomLut
                 LocalExposureEnabled = _cfgLocalExp.Value,
                 LocalShadowLift = Mathf.Clamp01(_cfgLocalShadowLift.Value),
                 LocalHighlightCompress = Mathf.Clamp01(_cfgLocalHighlightCompress.Value),
+                LocalDetail = Mathf.Clamp(_cfgLocalDetail.Value, 0.5f, 1.5f),
                 Language = string.Equals(_cfgLanguage.Value, "RU", StringComparison.OrdinalIgnoreCase) ? "RU" : "EN"
             };
         }
@@ -155,6 +158,7 @@ namespace TSCustomLut
             _cfgLocalExp.Value = _state.LocalExposureEnabled;
             _cfgLocalShadowLift.Value = _state.LocalShadowLift;
             _cfgLocalHighlightCompress.Value = _state.LocalHighlightCompress;
+            _cfgLocalDetail.Value = _state.LocalDetail;
             _cfgLanguage.Value = _state.Language;
 
             _configDirty = true;
