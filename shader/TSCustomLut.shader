@@ -201,20 +201,20 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                 // while lowering it below 1.0 still gives dark nights and pitch-black dungeons.
                 float totalEv = _Exposure + atmoDelta;
 
-                float adaptedLogLuma = -2.95;
+                float adaptedLogLuma = -2.35;
                 if (_AutoExposureEnabled > 0.5 || _LocalExposureEnabled > 0.5)
                 {
                     adaptedLogLuma = tex2D(_AdaptedLumaTex, float2(0.5, 0.5)).r;
                     if (!(adaptedLogLuma >= -12.0 && adaptedLogLuma <= 8.0))
-                        adaptedLogLuma = -2.95;
+                        adaptedLogLuma = -2.35;
                 }
 
                 if (_AutoExposureEnabled > 0.5)
                 {
-                    // Cinematic key (~0.13 linear => log2 = -2.95) with 60% partial adaptation so moody
-                    // rainy/overcast interiors are NOT blown out into bright midday daylight.
-                    float targetKey = -2.95 + _AutoExposureBias;
-                    float autoEv = clamp((targetKey - adaptedLogLuma) * 0.60, _AutoExposureMinEv, _AutoExposureMaxEv);
+                    // Calibrated photographic key (~0.195 linear => log2 = -2.35) for AgX / ACES Filmic
+                    // with symmetric percentile histogram and 55% mood-preserving adaptation.
+                    float targetKey = -2.35 + _AutoExposureBias;
+                    float autoEv = clamp((targetKey - adaptedLogLuma) * 0.55, _AutoExposureMinEv, _AutoExposureMaxEv);
                     totalEv += autoEv;
                 }
 
@@ -223,14 +223,14 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                     if (_UseBilateralGrid > 0.5)
                     {
                         // True 3D Bilateral Grid Local Exposure (UE5 Base/Detail decomposition — zero halos):
-                        // Slice edge-preserving base log-luminance at (uv.x, uv.y, normPixelLogLuma).
+                        // .r = edge-preserving baseLogLuma, .g = wide spatialLogLuma around (uv.x, uv.y).
                         float pixLuma = dot(col, float3(0.2126, 0.7152, 0.0722));
                         float pixLogLuma = clamp(log2(max(pixLuma, 1e-4)), -10.0, 6.0);
                         float normZ = saturate((pixLogLuma + 10.0) * 0.0625);
                         float3 gridUv = float3(i.uv.x, i.uv.y, normZ * (15.0 / 16.0) + (0.5 / 16.0));
-                        float baseLogLuma = tex3D(_BilateralGridTex, gridUv).r;
-                        if (!(baseLogLuma >= -12.0 && baseLogLuma <= 8.0))
-                            baseLogLuma = pixLogLuma;
+                        float2 gridSample = tex3D(_BilateralGridTex, gridUv).rg;
+                        float baseLogLuma = (gridSample.r >= -12.0 && gridSample.r <= 8.0) ? gridSample.r : pixLogLuma;
+                        float spatialLogLuma = (gridSample.g >= -12.0 && gridSample.g <= 8.0) ? gridSample.g : baseLogLuma;
 
                         float detailLogLuma = pixLogLuma - baseLogLuma;
                         float baseDiff = baseLogLuma - adaptedLogLuma;
@@ -238,20 +238,26 @@ Shader "Hidden/TSCustomLut/ColorGrading"
 
                         if (baseDiff < 0.0)
                         {
-                            // Deadzone (-0.25 EV) + deep-black toe protection keeps overcast interiors rich
-                            float shadowExcess = max(0.0, -baseDiff - 0.25);
-                            float blackProtect = smoothstep(-9.5, -5.0, baseLogLuma);
-                            baseAdjust = clamp(shadowExcess * _LocalShadowLift * 0.72 * blackProtect, 0.0, 1.8);
+                            // Lift crushed deep shadows using edge-preserving baseLogLuma (zero halos near torches)
+                            float shadowExcess = max(0.0, -baseDiff - 0.35);
+                            float blackProtect = smoothstep(-9.5, -5.2, baseLogLuma);
+                            baseAdjust = clamp(shadowExcess * _LocalShadowLift * 0.65 * blackProtect, 0.0, 1.5);
                         }
                         else
                         {
-                            float highExcess = max(0.0, baseDiff - 0.20);
-                            baseAdjust = -clamp(highExcess * _LocalHighlightCompress * 0.72, 0.0, 1.8);
+                            // Highlight compression ONLY targets broad sunlit/overbright regions (high spatialLogLuma
+                            // above +0.90 EV over scene median), while completely sparing localized bright sources
+                            // like torches, fireplaces, lanterns, and magic (where baseLogLuma >> spatialLogLuma)!
+                            float broadHighExcess = max(0.0, (spatialLogLuma - adaptedLogLuma) - 0.90);
+                            float localLightSpike = max(0.0, baseLogLuma - spatialLogLuma);
+                            float torchProtect = 1.0 - smoothstep(0.35, 1.40, localLightSpike);
+                            float emissiveProtect = 1.0 - smoothstep(0.50, 2.20, pixLogLuma);
+                            baseAdjust = -clamp(broadHighExcess * _LocalHighlightCompress * 0.55 * torchProtect * emissiveProtect, 0.0, 1.1);
                         }
 
                         // Apply contrast compression strictly to base layer; preserve or enhance high-frequency detail
                         float detailAdjust = clamp(detailLogLuma * (_LocalDetail - 1.0), -0.8, 0.8);
-                        totalEv += clamp(baseAdjust + detailAdjust, -2.0, 2.0);
+                        totalEv += clamp(baseAdjust + detailAdjust, -1.5, 1.8);
                     }
                     else
                     {
@@ -266,18 +272,18 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                         }
                         else
                         {
-                            float highExcess = max(0.0, diff - 0.25);
-                            totalEv -= clamp(highExcess * _LocalHighlightCompress * 0.55, 0.0, 1.4);
+                            float highExcess = max(0.0, diff - 0.90);
+                            totalEv -= clamp(highExcess * _LocalHighlightCompress * 0.50, 0.0, 1.1);
                         }
                     }
                 }
 
                 if (_IndoorDarken > 0.001)
                 {
-                    // Light-preserving ambient indoor darkening: cuts leaking sky ambient on floors/walls
-                    // while preserving bright fireplaces, torches, lanterns, and magic glow pools.
+                    // Light-preserving ambient indoor darkening: cuts leaking sky ambient on unlit floors/walls
+                    // while preserving warm fireplace/torch light pools and bright flames.
                     float curLuma = dot(col * exp2(totalEv), float3(0.2126, 0.7152, 0.0722));
-                    float brightMask = smoothstep(0.08, 0.85, curLuma);
+                    float brightMask = smoothstep(0.05, 0.45, curLuma);
                     float darkenWeight = 1.0 - brightMask * saturate(_IndoorTorchPreserve);
                     totalEv -= _IndoorDarken * darkenWeight;
                 }
@@ -391,7 +397,7 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                 }
                 float avg = lerp(weightedSum / max(weightTotal, 1e-4), peakLuma, 0.15);
                 if (!(avg >= -12.0 && avg <= 8.0))
-                    avg = -2.95;
+                    avg = -2.35;
 
                 float prev = tex2D(_PrevAdaptedTex, float2(0.5, 0.5)).r;
                 bool prevValid = (prev >= -12.0 && prev <= 8.0);

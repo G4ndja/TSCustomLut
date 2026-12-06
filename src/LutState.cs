@@ -26,8 +26,8 @@ namespace TSCustomLut
         public bool AutoExposureEnabled = false;
         public float AutoExposureSpeedBright = 3.0f;
         public float AutoExposureSpeedDark = 1.2f;
-        public float AutoExposureLowPct = 0.25f;
-        public float AutoExposureHighPct = 0.88f;
+        public float AutoExposureLowPct = 0.15f;
+        public float AutoExposureHighPct = 0.85f;
         public float AutoExposureBias = 0.0f;
         public float AutoExposureMinEv = -1.2f;
         public float AutoExposureMaxEv = 0.65f;
@@ -59,8 +59,8 @@ namespace TSCustomLut
             LutIntensity = 1.0f;
             AutoExposureSpeedBright = 3.0f;
             AutoExposureSpeedDark = 1.2f;
-            AutoExposureLowPct = 0.25f;
-            AutoExposureHighPct = 0.88f;
+            AutoExposureLowPct = 0.15f;
+            AutoExposureHighPct = 0.85f;
             AutoExposureBias = 0.0f;
             AutoExposureMinEv = -1.2f;
             AutoExposureMaxEv = 0.65f;

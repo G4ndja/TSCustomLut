@@ -108,7 +108,7 @@ namespace TSCustomLut
         private static readonly Vector4 BlurV1 = new Vector4(0f, 1.5f, 0f, 0f);
         private static readonly Vector4 BlurH2 = new Vector4(3.0f, 0f, 0f, 0f);
         private static readonly Vector4 BlurV2 = new Vector4(0f, 3.0f, 0f, 0f);
-        private static readonly float[] InitialAdaptedState = { -2.95f };
+        private static readonly float[] InitialAdaptedState = { -2.35f };
 
         private static readonly MethodInfo ReloadBaseTypesMethod =
             typeof(PostProcessManager).GetMethod("ReloadBaseTypes", BindingFlags.Instance | BindingFlags.NonPublic);
@@ -323,7 +323,7 @@ namespace TSCustomLut
 
         private static RenderTexture CreateBilateralGridRT()
         {
-            var rt = new RenderTexture(BilateralW, BilateralH, 0, RenderTextureFormat.RFloat)
+            var rt = new RenderTexture(BilateralW, BilateralH, 0, RenderTextureFormat.RGFloat)
             {
                 dimension = TextureDimension.Tex3D,
                 volumeDepth = BilateralD,
@@ -369,7 +369,7 @@ namespace TSCustomLut
             rt.Create();
             var prev = RenderTexture.active;
             RenderTexture.active = rt;
-            GL.Clear(false, true, new Color(-2.95f, -2.95f, -2.95f, 1f));
+            GL.Clear(false, true, new Color(-2.35f, -2.35f, -2.35f, 1f));
             RenderTexture.active = prev;
             return rt;
         }

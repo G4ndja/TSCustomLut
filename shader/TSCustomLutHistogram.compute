@@ -74,7 +74,7 @@ void CSAdaptHistogram(uint groupIndex : SV_GroupIndex)
     for (uint i = 0; i < HIST_BINS; i++)
         totalWeight += gs_Hist[i];
 
-    float avgLogLuma = -2.95;
+    float avgLogLuma = -2.35;
     if (totalWeight > 0)
     {
         float lowPct = clamp(_LowPercentile, 0.0, 0.90);
@@ -108,7 +108,7 @@ void CSAdaptHistogram(uint groupIndex : SV_GroupIndex)
     }
 
     if (!(avgLogLuma >= -12.0 && avgLogLuma <= 8.0))
-        avgLogLuma = -2.95;
+        avgLogLuma = -2.35;
 
     float prev = _AdaptedStateBuffer[0];
     bool prevValid = (prev >= -12.0 && prev <= 8.0);

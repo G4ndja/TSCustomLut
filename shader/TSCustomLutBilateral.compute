@@ -27,7 +27,7 @@ uint2 _LogLumaSize;
 RWStructuredBuffer<uint> _GridRawBuffer;
 RWStructuredBuffer<float2> _GridPingBuffer;
 RWStructuredBuffer<float2> _GridPongBuffer;
-RWTexture3D<float> _BilateralGridUAV;
+RWTexture3D<float2> _BilateralGridUAV;
 
 uint VoxelIndex(uint x, uint y, uint z)
 {
@@ -176,5 +176,16 @@ void CSBlurZAndWrite(uint3 id : SV_DispatchThreadID)
         ? (LOG_LUMA_MIN + saturate(acc.x / acc.y) * LOG_LUMA_RANGE)
         : sliceCenterLog;
 
-    _BilateralGridUAV[id] = baseLogLuma;
+    // Also compute pure wide spatial average at (x, y) across all Z slices so Pass 0 can distinguish
+    // small bright point lights (torches, fireplaces, magic — NEVER compress!) from broad sunlit zones.
+    float2 spatialAcc = float2(0.0, 0.0);
+    [unroll]
+    for (int sz = 0; sz < GRID_D; sz++)
+        spatialAcc += LoadPong(x, y, sz);
+
+    float spatialLogLuma = (spatialAcc.y > 1e-4)
+        ? (LOG_LUMA_MIN + saturate(spatialAcc.x / spatialAcc.y) * LOG_LUMA_RANGE)
+        : baseLogLuma;
+
+    _BilateralGridUAV[id] = float2(baseLogLuma, spatialLogLuma);
 }
