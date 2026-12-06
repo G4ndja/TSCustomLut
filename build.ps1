@@ -26,8 +26,24 @@ if ($Version -ne $manifest.version_number -or $Version -ne $pluginVer) {
 }
 Write-Host "Building $ModName v$Version..." -ForegroundColor Cyan
 
-# 2. Build shader AssetBundle if missing or requested
-if ($RebuildShader -or -not (Test-Path -LiteralPath $BundleOut)) {
+# 2. Build shader AssetBundle if missing, stale, or requested
+$shaderSources = @(
+    (Join-Path $Root 'shader\TSCustomLut.shader'),
+    (Join-Path $Root 'shader\TSCustomLutHistogram.compute'),
+    (Join-Path $Root 'shader\TSCustomLutBilateral.compute'),
+    (Join-Path $Root 'shader\BuildLutShader.cs')
+)
+$shaderStale = -not (Test-Path -LiteralPath $BundleOut)
+if (-not $shaderStale) {
+    $bundleTime = (Get-Item -LiteralPath $BundleOut).LastWriteTimeUtc
+    foreach ($src in $shaderSources) {
+        if ((Test-Path -LiteralPath $src) -and ((Get-Item -LiteralPath $src).LastWriteTimeUtc -gt $bundleTime)) {
+            $shaderStale = $true
+            break
+        }
+    }
+}
+if ($RebuildShader -or $shaderStale) {
     $unityDirs = Get-ChildItem 'C:\Program Files\Unity\Hub\Editor' -Directory -ErrorAction SilentlyContinue |
         Where-Object { $_.Name -like '2021.3.*' } |
         Sort-Object Name -Descending

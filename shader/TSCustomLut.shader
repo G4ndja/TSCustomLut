@@ -80,7 +80,7 @@ Shader "Hidden/TSCustomLut/ColorGrading"
             {
                 c = max(c, 0.0);
                 float3 lo = c * 12.92;
-                float3 hi = 1.055 * pow(c, 1.0 / 2.4) - 0.055;
+                float3 hi = 1.055 * pow(max(c, 1e-6), 1.0 / 2.4) - 0.055;
                 return lerp(lo, hi, step(0.0031308, c));
             }
 
@@ -132,7 +132,7 @@ Shader "Hidden/TSCustomLut/ColorGrading"
 
                 // Apply contrast power inside inset space (slope = 1.0 preserves full HDR rolloff to maxEv)
                 float power = punchy ? 1.38 : 1.22;
-                val = pow(val, float3(power, power, power));
+                val = pow(max(val, 1e-6), float3(power, power, power));
 
                 // Apply outset matrix BEFORE saturation look so gamut inset stays intact on bright torches/spells
                 val = saturate(mul(agxMatInv, val));
@@ -307,7 +307,7 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                             srgb = saturate(lerp(luma.xxx, srgb, _Saturation));
                         }
                         if (abs(_Gamma - 1.0) > 0.001)
-                            srgb = pow(max(srgb, 0.0), 1.0 / max(_Gamma, 0.05));
+                            srgb = pow(max(srgb, 1e-6), 1.0 / max(_Gamma, 0.05));
                         if (_LutSize > 1.5 && _LutIntensity > 0.001)
                         {
                             float scale = (_LutSize - 1.0) / _LutSize;
@@ -339,7 +339,7 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                             srgb = saturate(lerp(luma.xxx, srgb, _Saturation));
                         }
                         if (abs(_Gamma - 1.0) > 0.001)
-                            srgb = pow(max(srgb, 0.0), 1.0 / max(_Gamma, 0.05));
+                            srgb = pow(max(srgb, 1e-6), 1.0 / max(_Gamma, 0.05));
                         if (_LutSize > 1.5 && _LutIntensity > 0.001)
                         {
                             float scale = (_LutSize - 1.0) / _LutSize;

@@ -177,6 +177,8 @@ namespace TSCustomLut
         // Cached camera & board state (zero per-frame GetComponent)
         private Camera _cachedCamera;
         private PostProcessLayer _cachedPpLayer;
+        private int _lastVolumeMask;
+        private int _lastAllCamerasCount;
         private Guid _lastBoardId;
         private bool _usingPPv2;
 
@@ -363,6 +365,8 @@ namespace TSCustomLut
             _adaptedCur = CreateClearedAdaptationRT(RenderTextureFormat.RHalf, false);
 
             _fallbackCmdSimple = new CommandBuffer { name = "TSCustomLut.FallbackSimple" };
+            _fallbackCmdSimple.SetGlobalFloat(IdWriteLumaInAlpha, 0f);
+            _fallbackCmdSimple.SetGlobalFloat(IdLocalExpEnabled, 0f);
             _fallbackCmdSimple.GetTemporaryRT(IdTempRT, -1, -1, 0, FilterMode.Bilinear, RenderTextureFormat.DefaultHDR);
             _fallbackCmdSimple.Blit(BuiltinRenderTextureType.CameraTarget, IdTempRT);
             _fallbackCmdSimple.Blit(IdTempRT, BuiltinRenderTextureType.CameraTarget, _material, 0);
@@ -379,6 +383,7 @@ namespace TSCustomLut
 
             _fallbackCmdExposure?.Dispose();
             _fallbackCmdExposure = new CommandBuffer { name = "TSCustomLut.FallbackExposure" };
+            _fallbackCmdExposure.SetGlobalFloat(IdWriteLumaInAlpha, 0f);
             _fallbackCmdExposure.GetTemporaryRT(IdTempRT, -1, -1, 0, FilterMode.Bilinear, RenderTextureFormat.DefaultHDR);
             _fallbackCmdExposure.Blit(BuiltinRenderTextureType.CameraTarget, IdTempRT);
             AppendFragmentExposurePasses(_fallbackCmdExposure, IdTempRT, 128, 72);
@@ -650,6 +655,8 @@ namespace TSCustomLut
             {
                 _cachedCamera = cam;
                 _cachedPpLayer = cam != null ? cam.GetComponent<PostProcessLayer>() : null;
+                _lastVolumeMask = 0;
+                _lastAllCamerasCount = -1;
                 _needsInitialSnap = true;
 
                 if (_cachedPpLayer != null)
@@ -662,14 +669,47 @@ namespace TSCustomLut
             if (_cachedPpLayer == null || !_cachedPpLayer.isActiveAndEnabled)
                 return false;
 
-            return _cachedPpLayer.GetBundle<TSCustomLutEffect>() != null;
+            if (_cachedPpLayer.volumeLayer.value != _lastVolumeMask)
+                SyncVolumeLayer(_cachedPpLayer);
+
+            // Ensure secondary PPv2 cameras (Photo Mode, cutscenes) also have TSCustomLutEffect registered
+            // so _vanillaKillVolume never strips their vanilla ColorGrading without replacing it.
+            int camCount = Camera.allCamerasCount;
+            if (camCount != _lastAllCamerasCount)
+            {
+                _lastAllCamerasCount = camCount;
+                RegisterOnOtherPPv2Cameras();
+            }
+
+            return HasBundle(_cachedPpLayer);
+        }
+
+        private static bool HasBundle(PostProcessLayer layer)
+        {
+            if (layer == null) return false;
+            if (LayerBundlesField?.GetValue(layer) is System.Collections.Generic.Dictionary<Type, PostProcessBundle> bundles)
+                return bundles.ContainsKey(typeof(TSCustomLutEffect));
+            return false;
+        }
+
+        private void RegisterOnOtherPPv2Cameras()
+        {
+            Camera[] cams = Camera.allCameras;
+            for (int i = 0; i < cams.Length; i++)
+            {
+                Camera c = cams[i];
+                if (c == null || c == _cachedCamera) continue;
+                var layer = c.GetComponent<PostProcessLayer>();
+                if (layer != null && !HasBundle(layer))
+                    EnsureBundleRegistered(layer);
+            }
         }
 
         private void EnsureBundleRegistered(PostProcessLayer layer)
         {
             try
             {
-                if (layer.GetBundle<TSCustomLutEffect>() != null) return;
+                if (HasBundle(layer)) return;
                 ReloadBaseTypesMethod?.Invoke(PostProcessManager.instance, null);
 
                 // Release previous bundles cleanly before re-initializing so renderers don't leak
@@ -684,8 +724,8 @@ namespace TSCustomLut
 
                 HaveBundlesInitedField?.SetValue(layer, false);
                 layer.InitBundles();
-                if (layer.GetBundle<TSCustomLutEffect>() != null)
-                    _log?.LogInfo("Registered TSCustomLut HDR AfterStack effect on PostProcessLayer.");
+                if (HasBundle(layer))
+                    _log?.LogInfo($"Registered TSCustomLut HDR AfterStack effect on PostProcessLayer ({layer.gameObject.name}).");
             }
             catch (Exception ex)
             {
@@ -697,20 +737,33 @@ namespace TSCustomLut
         {
             if (_volumeGo == null) return;
             int mask = layer.volumeLayer.value;
+            _lastVolumeMask = mask;
             if (mask == 0) return;
-            for (int i = 0; i < 32; i++)
+
+            // Prefer TaleSpire's PostProcess layer (30) when included in the camera's volumeLayer mask
+            int chosenLayer = -1;
+            if ((mask & (1 << 30)) != 0)
             {
-                if ((mask & (1 << i)) != 0)
+                chosenLayer = 30;
+            }
+            else
+            {
+                for (int i = 0; i < 32; i++)
                 {
-                    if (_volumeGo.layer != i)
+                    if ((mask & (1 << i)) != 0)
                     {
-                        _volumeGo.layer = i;
-                        // Synchronously re-register volumes on the new layer in PostProcessManager (prevents 1-frame vanilla flash)
-                        ReRegisterVolume(_lutVolume);
-                        ReRegisterVolume(_vanillaKillVolume);
+                        chosenLayer = i;
+                        break;
                     }
-                    return;
                 }
+            }
+
+            if (chosenLayer >= 0 && _volumeGo.layer != chosenLayer)
+            {
+                _volumeGo.layer = chosenLayer;
+                // Synchronously re-register volumes on the new layer in PostProcessManager (prevents 1-frame vanilla flash)
+                ReRegisterVolume(_lutVolume);
+                ReRegisterVolume(_vanillaKillVolume);
             }
         }
 
@@ -777,7 +830,7 @@ namespace TSCustomLut
                 return;
             }
 
-            float indoorFactor = _indoorDetector.Update(state.IndoorDarkeningEnabled);
+            float indoorFactor = _indoorDetector.Update(cam, state.IndoorDarkeningEnabled);
             state.CurrentIndoorFactor = indoorFactor;
 
             bool prevNeedHistogram = _needHistogram;
@@ -903,6 +956,7 @@ namespace TSCustomLut
         {
             if (ActiveInstance == this) ActiveInstance = null;
             _usingPPv2 = false;
+            _indoorDetector.Dispose();
             DetachFallback();
             ReleaseComputeResources();
             ReleaseBilateralResources();

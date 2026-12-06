@@ -125,7 +125,14 @@ namespace TSCustomLut
                 {
                     string ext = Path.GetExtension(file).ToLowerInvariant();
                     string baseName = Path.GetFileNameWithoutExtension(file);
-                    string uniqueName = usedNames.Contains(baseName) ? $"{baseName} ({ext})" : baseName;
+                    string uniqueName = baseName;
+                    if (usedNames.Contains(uniqueName))
+                    {
+                        uniqueName = $"{baseName} ({ext})";
+                        int suffix = 2;
+                        while (usedNames.Contains(uniqueName))
+                            uniqueName = $"{baseName} ({ext} #{suffix++})";
+                    }
 
                     Vector3 domMin = Vector3.zero;
                     Vector3 domMax = Vector3.one;
