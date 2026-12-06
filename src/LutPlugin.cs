@@ -15,7 +15,7 @@ namespace TSCustomLut
     {
         public const string PluginGuid = "com.g4ndja.tscustomlut";
         public const string PluginName = "TSCustomLut";
-        public const string PluginVersion = "0.12.0";
+        public const string PluginVersion = "0.12.1";
 
         private const float ConfigSaveDebounceSeconds = 0.4f;
 
@@ -292,11 +292,11 @@ namespace TSCustomLut
             if (CameraController.HasInstance)
             {
                 var cam = CameraController.GetCamera();
-                if (cam != null) return cam;
+                if (cam != null && cam.isActiveAndEnabled) return cam;
             }
 
             var mainCam = Camera.main;
-            return (mainCam != null && mainCam.allowHDR) ? mainCam : null;
+            return (mainCam != null && mainCam.isActiveAndEnabled && mainCam.allowHDR) ? mainCam : null;
         }
 
         private void OnDisable()

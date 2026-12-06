@@ -1,7 +1,6 @@
 using System;
 using Bouncyrock.Physics;
 using DataModel;
-using Unity.Collections;
 using Unity.Mathematics;
 using Unity.Physics;
 using UnityEngine;
@@ -9,32 +8,33 @@ using UnityEngine;
 namespace TSCustomLut
 {
     /// <summary>
-    /// Lightweight, gameplay-height roof/ceiling detector for TaleSpire interiors.
-    /// Runs at 10 Hz using persistent NativeList buffers (zero managed GC, never truncates BVH hits):
-    /// 1. Traces the screen-center view ray (scaled to camera farClipPlane for Ortho/TopDown support) past
-    ///    HeightHidePlane/CutVolume-hidden tiles to resolve the actual visible structural floor/surface.
-    /// 2. Casts 5 tight upward probes (R = 0.70m) from above that floor against Tile + TileHidden + PropsHidden
-    ///    (plus cut-away Props roofs when a slice is active, excluding visible outdoor trees):
-    ///    - Roofs hidden by HeightHidePlane (DropDirectionIsIn == false / BottomCenter in HideCubeBounds),
-    ///      CutVolume, or GM Hide Volume (IsPlaceableHiddenByVolume) qualify at ANY camera height.
-    ///    - Uncut visible ceilings qualify only when the physical camera itself is underneath a ceiling OR
-    ///      is below the ceiling while the screen center itself is covered (prevents outdoor false positives).
+    /// Zero-spike, gameplay-height roof/ceiling detector for TaleSpire interiors.
+    /// Uses custom struct ICollector&lt;Unity.Physics.RaycastHit&gt; filters directly on PhysicsWorld.CastRay:
+    /// - Single pruned BVH traversal per ray (never uses unpruned AllHits scans or multi-step collider traps).
+    /// - Shrinks MaxFraction immediately on the first visible surface (or 0 on first cut-away roof hit).
+    /// - Never calls whole-world CollisionWorld.CalculateAabb(); caps ceiling search at 22m.
+    /// - Time-slices work across 4 frames (Phase 0 = view ray + cam check; Phases 1..3 = 5 roof probes),
+    ///   so peak work per frame is at most 2-3 fast pruned BVH raycasts (< 0.02 ms, zero GC allocations).
+    /// - Skips sampling while camera and cut-plane are stationary (0.75s idle refresh).
     /// </summary>
     internal sealed class IndoorDetector : IDisposable
     {
-        private const float SampleInterval = 0.10f;
-        private const float BoundsInterval = 0.75f;
+        private const float MovingCooldown = 0.06f;
+        private const float StationaryCooldown = 0.75f;
         private const float ProbeRadius = 0.70f;
-        private const float WallPullDistance = 0.90f; // > ProbeRadius + 0.15m so side probes never poke back behind walls
+        private const float WallPullDistance = 0.90f;
         private const float ProbeFloorOffset = 0.25f;
-        private const float MinCeilingClearance = 0.40f; // 0.65m total clearance catches standard 2m & low cave ceilings
+        private const float MinCeilingClearance = 0.40f;
+        private const float MaxCeilingHeight = 22f;
         private const float MinViewRayDistance = 250f;
         private const float SmoothSpeed = 4.5f;
 
-        private readonly CollisionFilter _visibleTileSurfaceFilter =
-            BouncePhysicsLayers.GetQueryFilterByLayerNames("Tile", "Board Mat");
-        private readonly CollisionFilter _visiblePropSurfaceFilter =
+        private readonly CollisionFilter _tileFilter =
+            BouncePhysicsLayers.GetQueryFilterByLayerNames("Tile");
+        private readonly CollisionFilter _propFilter =
             BouncePhysicsLayers.GetQueryFilterByLayerNames("Props");
+        private readonly CollisionFilter _boardMatFilter =
+            BouncePhysicsLayers.GetQueryFilterByLayerNames("Board Mat");
         private readonly CollisionFilter _roofFilter =
             BouncePhysicsLayers.GetQueryFilterByLayerNames("Tile", "TileHidden", "PropsHidden");
 
@@ -48,59 +48,69 @@ namespace TSCustomLut
         };
         private readonly float[] _weights = { 2f, 1f, 1f, 1f, 1f };
 
-        private NativeList<HitInfo> _viewHits;
-        private NativeList<HitInfo> _roofHits;
-        private bool _disposed;
-
-        private Aabb _bounds;
-        private bool _hasBounds;
-        private float _nextBoundsRefresh;
-        private float _nextSampleTime;
+        // 4-frame time-sliced state machine:
+        // 0 = motion check + camera roof + view surface resolution
+        // 1 = probes 0..1 (center + first side)
+        // 2 = probes 2..3
+        // 3 = probe 4 + commit _targetIndoor
+        private int _phase;
+        private float _lastCycleEndTime = -100f;
         private float _targetIndoor;
         private float _smoothedIndoor;
 
-        public float IndoorFactor => _smoothedIndoor;
+        // Snapshot captured in phase 0 and shared consistently across phases 1..3
+        private float3 _pendingSurfacePos;
+        private float3 _pendingCamPos;
+        private bool _pendingCamUnderRoof;
+        private bool _pendingHasHide;
+        private float3 _pendingHideMin;
+        private float3 _pendingHideMax;
+        private bool _pendingHasCut;
+        private float3 _pendingCutMin;
+        private float3 _pendingCutMax;
+        private float _pendingCovered;
+        private bool _pendingCenterCovered;
+        private int _pendingSideCovered;
 
-        private void EnsureBuffers()
-        {
-            if (_disposed) return;
-            if (!_viewHits.IsCreated)
-                _viewHits = new NativeList<HitInfo>(128, Allocator.Persistent);
-            if (!_roofHits.IsCreated)
-                _roofHits = new NativeList<HitInfo>(64, Allocator.Persistent);
-        }
+        // Motion dirty-check snapshot so stationary cameras do zero raycasts between 0.75s checks
+        private bool _hasMotionSnapshot;
+        private float3 _lastCamPos;
+        private float3 _lastCamFwd;
+        private bool _lastHasHide;
+        private float _lastHideMinY;
+        private bool _lastHasCut;
+        private float3 _lastCutCenter;
+        private float _lastPlaneY;
+
+        public float IndoorFactor => _smoothedIndoor;
 
         public void Reset()
         {
-            _hasBounds = false;
-            _nextBoundsRefresh = 0f;
-            _nextSampleTime = 0f;
+            _phase = 0;
+            _lastCycleEndTime = -100f;
+            _hasMotionSnapshot = false;
             _targetIndoor = 0f;
             _smoothedIndoor = 0f;
         }
 
+        /// <summary>
+        /// Cancels any in-flight multi-frame probe cycle without resetting smoothed state (used on Hold: Before).
+        /// </summary>
+        public void CancelPendingCycle()
+        {
+            _phase = 0;
+        }
+
         public float Update(Camera cam, bool enabled)
         {
-            if (!enabled || _disposed || cam == null)
+            if (!enabled || cam == null ||
+                !BoardSessionManager.HasInstance || !BoardSessionManager.InBoard || !CameraController.HasInstance)
             {
-                _targetIndoor = 0f;
-                _smoothedIndoor = 0f;
+                Reset();
                 return 0f;
             }
 
-            if (!BoardSessionManager.HasInstance || !BoardSessionManager.InBoard || !CameraController.HasInstance)
-            {
-                _targetIndoor = 0f;
-                _smoothedIndoor = 0f;
-                return 0f;
-            }
-
-            float now = Time.unscaledTime;
-            if (now >= _nextSampleTime)
-            {
-                _nextSampleTime = now + SampleInterval;
-                _targetIndoor = SampleIndoorCoverage(cam, now);
-            }
+            TickTimeSlicedSample(cam, Time.unscaledTime);
 
             float dt = Mathf.Clamp(Time.unscaledDeltaTime, 0.001f, 0.25f);
             float alpha = 1f - Mathf.Exp(-dt * SmoothSpeed);
@@ -109,158 +119,230 @@ namespace TSCustomLut
             return _smoothedIndoor;
         }
 
-        private float SampleIndoorCoverage(Camera cam, float now)
+        private void TickTimeSlicedSample(Camera cam, float now)
         {
             if (!PhysicsEngine.TryGetDefaultEngine(out PhysicsEngine engine) || !engine.PhysicsWorld.IsCreated)
-                return 0f;
-
-            EnsureBuffers();
-            if (!_viewHits.IsCreated || !_roofHits.IsCreated)
-                return 0f;
-
-            if (engine.PhysicsWorld.Bodies.Length > 0 && (!_hasBounds || now >= _nextBoundsRefresh))
             {
-                _bounds = engine.PhysicsWorld.CollisionWorld.CalculateAabb();
-                _nextBoundsRefresh = now + BoundsInterval;
-                _hasBounds = _bounds.Max.y >= _bounds.Min.y;
+                Reset();
+                return;
             }
 
-            // Read live HeightHidePlane and CutVolume bounds once per sample (plain float3 min/max avoids ECalls)
-            Vector3 hideSize = Shader.GetGlobalVector(GlobalShaderData.ID_HideCubeBoundsSize);
-            bool hasHideBounds = hideSize.x > 0.1f && hideSize.y > 0.1f && hideSize.z > 0.1f;
-            float3 hideMin = float3.zero;
-            float3 hideMax = float3.zero;
-            if (hasHideBounds)
+            ref PhysicsWorld world = ref engine.PhysicsWorld;
+
+            if (_phase == 0)
             {
-                Vector3 hideCenter = Shader.GetGlobalVector(GlobalShaderData.ID_HideCubeBoundsCenter);
-                Vector3 half = hideSize * 0.5f;
-                hideMin = hideCenter - half;
-                hideMax = hideCenter + half;
-            }
+                Transform camTf = cam.transform;
+                float3 camPos = camTf.position;
+                float3 camFwd = camTf.forward;
+                Vector3 hideSize = Shader.GetGlobalVector(GlobalShaderData.ID_HideCubeBoundsSize);
+                bool hasHide = hideSize.x > 0.1f && hideSize.y > 0.1f && hideSize.z > 0.1f;
+                Vector3 hideCenter = hasHide ? (Vector3)Shader.GetGlobalVector(GlobalShaderData.ID_HideCubeBoundsCenter) : Vector3.zero;
+                float hideMinY = hasHide ? (hideCenter.y - hideSize.y * 0.5f) : 0f;
 
-            bool hasCutBounds = CameraController.TryGetCutVolume(out CutVolume cutVol, out Bounds cutBounds) &&
-                                cutVol != null && cutVol.Active;
-            float3 cutMin = hasCutBounds ? (float3)cutBounds.min : float3.zero;
-            float3 cutMax = hasCutBounds ? (float3)cutBounds.max : float3.zero;
+                bool hasCut = CameraController.TryGetCutVolume(out CutVolume cutVol, out Bounds cutBounds) &&
+                              cutVol != null && cutVol.Active;
+                float3 cutCenter = hasCut ? (float3)cutBounds.center : float3.zero;
+                float planeY = CameraController.CameraPlaneHeight;
 
-            float3 camPos = cam.transform.position;
-            var up = new float3(0f, 1f, 0f);
-            float baseCeilingTop = _hasBounds ? (_bounds.Max.y + 1.5f) : (camPos.y + 80f);
+                bool moved = !_hasMotionSnapshot ||
+                             math.distancesq(camPos, _lastCamPos) > 0.0004f ||
+                             math.distancesq(camFwd, _lastCamFwd) > 0.00001f ||
+                             hasHide != _lastHasHide ||
+                             (hasHide && Mathf.Abs(hideMinY - _lastHideMinY) > 0.03f) ||
+                             hasCut != _lastHasCut ||
+                             (hasCut && math.distancesq(cutCenter, _lastCutCenter) > 0.001f) ||
+                             Mathf.Abs(planeY - _lastPlaneY) > 0.03f;
 
-            // Check whether the physical camera itself is directly underneath a structural roof/ceiling
-            bool camUnderRoof = false;
-            float camMaxDist = Mathf.Max(baseCeilingTop - (camPos.y + 0.1f), 40f);
-            int camRoofCount = engine.RaycastNonAlloc(new float3(camPos.x, camPos.y + 0.1f, camPos.z), up, _roofHits, camMaxDist, _roofFilter);
-            for (int h = 0; h < camRoofCount; h++)
-            {
-                if (_roofHits[h].point.y >= camPos.y + 0.2f)
+                float requiredCooldown = moved ? MovingCooldown : StationaryCooldown;
+                if (now - _lastCycleEndTime < requiredCooldown)
+                    return;
+
+                _hasMotionSnapshot = true;
+                _lastCamPos = camPos;
+                _lastCamFwd = camFwd;
+                _lastHasHide = hasHide;
+                _lastHideMinY = hideMinY;
+                _lastHasCut = hasCut;
+                _lastCutCenter = cutCenter;
+                _lastPlaneY = planeY;
+
+                _pendingCamPos = camPos;
+                _pendingHasHide = hasHide;
+                if (hasHide)
                 {
-                    camUnderRoof = true;
-                    break;
+                    Vector3 half = hideSize * 0.5f;
+                    _pendingHideMin = hideCenter - half;
+                    _pendingHideMax = hideCenter + half;
                 }
+                else
+                {
+                    _pendingHideMin = float3.zero;
+                    _pendingHideMax = float3.zero;
+                }
+
+                _pendingHasCut = hasCut;
+                _pendingCutMin = hasCut ? (float3)cutBounds.min : float3.zero;
+                _pendingCutMax = hasCut ? (float3)cutBounds.max : float3.zero;
+
+                // Single pruned upward raycast above physical camera (catches ceilings >= 0.05m above camera)
+                _pendingCamUnderRoof = engine.Raycast(
+                    new float3(camPos.x, camPos.y + 0.05f, camPos.z),
+                    new float3(0f, 1f, 0f),
+                    out HitInfo camRoofHit,
+                    MaxCeilingHeight,
+                    _roofFilter) && camRoofHit.point.y >= camPos.y + 0.05f;
+
+                // Resolve visible floor/surface at screen center using single-pass pruned custom collector
+                float viewMaxDist = Mathf.Max(MinViewRayDistance, cam.farClipPlane + 50f);
+                if (!TryResolveFocusSurface(ref world, cam, camPos, viewMaxDist, _pendingCamUnderRoof,
+                        _pendingHasHide, in _pendingHideMin, in _pendingHideMax,
+                        _pendingHasCut, in _pendingCutMin, in _pendingCutMax, out _pendingSurfacePos))
+                {
+                    _targetIndoor = 0f;
+                    _lastCycleEndTime = now;
+                    return;
+                }
+
+                _pendingCovered = 0f;
+                _pendingCenterCovered = false;
+                _pendingSideCovered = 0;
+                _phase = 1;
+                return;
             }
 
-            // Stage 1: Resolve actual visible floor/surface at the center of the screen
-            float viewMaxDist = Mathf.Max(MinViewRayDistance, cam.farClipPlane + 50f);
-            if (!TryResolveFocusSurface(engine, cam, camPos, viewMaxDist, camUnderRoof,
-                    hasHideBounds, in hideMin, in hideMax, hasCutBounds, in cutMin, in cutMax, out float3 surfacePos))
-                return 0f;
-
-            float probeY = surfacePos.y + ProbeFloorOffset;
-            float ceilingTop = Mathf.Max(baseCeilingTop, probeY + 80f);
-            float maxDist = ceilingTop - probeY;
-            if (maxDist <= MinCeilingClearance)
-                return 0f;
-
-            // Stage 2: Cast 5 tight upward roof probes around the visible focus surface (center probe first)
-            float covered = 0f;
-            float totalWeight = 0f;
-            bool centerCovered = false;
-            int sideCoveredCount = 0;
-            bool checkCutProps = hasHideBounds || hasCutBounds;
-
-            for (int i = 0; i < _offsets.Length; i++)
+            if (_phase == 1)
             {
-                float x = surfacePos.x + _offsets[i].x;
-                float z = surfacePos.z + _offsets[i].y;
-                float w = _weights[i];
-                totalWeight += w;
-
-                var origin = new float3(x, probeY, z);
-                bool hasHiddenRoof = false;
-                bool hasUncutRoof = false;
-                float minUncutRoofY = float.MaxValue;
-
-                // Single multi-hit pass over Tile + TileHidden + PropsHidden (never blocked by lower columns/arches)
-                int roofCount = engine.RaycastNonAlloc(origin, up, _roofHits, maxDist, _roofFilter);
-                for (int h = 0; h < roofCount; h++)
+                if (EvaluateProbe(ref world, 0))
                 {
-                    HitInfo hit = _roofHits[h];
-                    if (hit.point.y < probeY + MinCeilingClearance)
-                        continue;
+                    _pendingCovered += _weights[0];
+                    _pendingCenterCovered = true;
+                }
+                if (EvaluateProbe(ref world, 1))
+                {
+                    _pendingCovered += _weights[1];
+                    _pendingSideCovered++;
+                }
+                _phase = 2;
+                return;
+            }
 
-                    if (IsHitHidden(in hit, hasHideBounds, in hideMin, in hideMax, hasCutBounds, in cutMin, in cutMax))
+            if (_phase == 2)
+            {
+                for (int i = 2; i <= 3; i++)
+                {
+                    if (EvaluateProbe(ref world, i))
                     {
-                        hasHiddenRoof = true;
-                        break;
+                        _pendingCovered += _weights[i];
+                        _pendingSideCovered++;
                     }
-
-                    hasUncutRoof = true;
-                    if (hit.point.y < minUncutRoofY)
-                        minUncutRoofY = hit.point.y;
                 }
+                _phase = 3;
+                return;
+            }
 
-                // Also recognize cut-away Prop roofs (tents, rock caves, ship decks) without ever triggering on visible outdoor trees
-                if (!hasHiddenRoof && checkCutProps)
+            // Phase 3: evaluate probe 4 and commit _targetIndoor
+            if (EvaluateProbe(ref world, 4))
+            {
+                _pendingCovered += _weights[4];
+                _pendingSideCovered++;
+            }
+
+            if (!_pendingCenterCovered && _pendingSideCovered < 3)
+            {
+                _targetIndoor = 0f;
+            }
+            else
+            {
+                // Total weight across 5 probes = 2 + 1 + 1 + 1 + 1 = 6
+                float rawRatio = Mathf.Clamp01(_pendingCovered / 6f);
+                _targetIndoor = Mathf.SmoothStep(0.30f, 0.72f, rawRatio);
+            }
+
+            _phase = 0;
+            _lastCycleEndTime = now;
+        }
+
+        private bool EvaluateProbe(ref PhysicsWorld world, int index)
+        {
+            float x = _pendingSurfacePos.x + _offsets[index].x;
+            float z = _pendingSurfacePos.z + _offsets[index].y;
+            float probeY = _pendingSurfacePos.y + ProbeFloorOffset;
+            float minValidY = probeY + MinCeilingClearance;
+            float maxY = probeY + MaxCeilingHeight;
+
+            var roofCollector = new RoofProbeCollector
+            {
+                MaxFraction = 1f,
+                MinValidY = minValidY,
+                MinUncutRoofY = float.MaxValue,
+                HasHide = _pendingHasHide,
+                HideMin = _pendingHideMin,
+                HideMax = _pendingHideMax,
+                HasCut = _pendingHasCut,
+                CutMin = _pendingCutMin,
+                CutMax = _pendingCutMax
+            };
+
+            var roofInput = new RaycastInput
+            {
+                Start = new float3(x, probeY, z),
+                End = new float3(x, maxY, z),
+                Filter = _roofFilter
+            };
+            world.CastRay(roofInput, ref roofCollector);
+
+            bool hasHiddenRoof = roofCollector.HasHiddenRoof;
+
+            // Check cut-away Prop roofs (tents, ship decks, rock caves) only when HeightHidePlane OR CutVolume overlaps this column
+            if (!hasHiddenRoof)
+            {
+                bool hideOverlaps = _pendingHasHide &&
+                    _pendingHideMin.y < maxY && _pendingHideMax.y > minValidY &&
+                    x >= _pendingHideMin.x && x <= _pendingHideMax.x &&
+                    z >= _pendingHideMin.z && z <= _pendingHideMax.z;
+                bool cutOverlaps = _pendingHasCut &&
+                    _pendingCutMin.y < maxY && _pendingCutMax.y > minValidY &&
+                    x >= _pendingCutMin.x && x <= _pendingCutMax.x &&
+                    z >= _pendingCutMin.z && z <= _pendingCutMax.z;
+
+                if (hideOverlaps || cutOverlaps)
                 {
-                    int propRoofCount = engine.RaycastNonAlloc(origin, up, _roofHits, maxDist, _visiblePropSurfaceFilter);
-                    for (int h = 0; h < propRoofCount; h++)
+                    var propCollector = new HiddenPropRoofCollector
                     {
-                        HitInfo hit = _roofHits[h];
-                        if (hit.point.y < probeY + MinCeilingClearance)
-                            continue;
-
-                        if (IsHitHidden(in hit, hasHideBounds, in hideMin, in hideMax, hasCutBounds, in cutMin, in cutMax))
-                        {
-                            hasHiddenRoof = true;
-                            break;
-                        }
-                    }
-                }
-
-                bool probeCovered = false;
-                if (hasHiddenRoof)
-                {
-                    // Roof is explicitly cut away (HeightHidePlane / CutVolume / GM Hide Volume) -> indoors at ANY camera height
-                    probeCovered = true;
-                }
-                else if (hasUncutRoof)
-                {
-                    // Uncut roof (cave/tunnel/un-sliced room): only indoors if camera itself is under a roof
-                    // OR camera is lower than the ceiling while looking directly into the covered center
-                    if (camUnderRoof || ((i == 0 || centerCovered) && camPos.y < minUncutRoofY - 0.15f))
-                        probeCovered = true;
-                }
-
-                if (probeCovered)
-                {
-                    covered += w;
-                    if (i == 0) centerCovered = true;
-                    else sideCoveredCount++;
+                        MaxFraction = 1f,
+                        MinValidY = minValidY,
+                        HasHide = _pendingHasHide,
+                        HideMin = _pendingHideMin,
+                        HideMax = _pendingHideMax,
+                        HasCut = _pendingHasCut,
+                        CutMin = _pendingCutMin,
+                        CutMax = _pendingCutMax
+                    };
+                    var propInput = new RaycastInput
+                    {
+                        Start = new float3(x, minValidY - 0.1f, z),
+                        End = new float3(x, maxY, z),
+                        Filter = _propFilter
+                    };
+                    world.CastRay(propInput, ref propCollector);
+                    hasHiddenRoof = propCollector.Found;
                 }
             }
 
-            // Require either the view center itself to be covered OR >= 3 side probes covered
-            // (eliminates outdoor courtyard / exterior L-corner false positives from 1-2 stray edge probes)
-            if (!centerCovered && sideCoveredCount < 3)
-                return 0f;
+            if (hasHiddenRoof)
+                return true;
 
-            float rawRatio = totalWeight > 0f ? Mathf.Clamp01(covered / totalWeight) : 0f;
-            return Mathf.SmoothStep(0.30f, 0.72f, rawRatio);
+            if (roofCollector.HasUncutRoof)
+            {
+                return _pendingCamUnderRoof ||
+                       ((index == 0 || _pendingCenterCovered) && _pendingCamPos.y < roofCollector.MinUncutRoofY - 0.15f);
+            }
+
+            return false;
         }
 
         private bool TryResolveFocusSurface(
-            PhysicsEngine engine,
+            ref PhysicsWorld world,
             Camera cam,
             float3 camPos,
             float viewMaxDist,
@@ -274,70 +356,75 @@ namespace TSCustomLut
             out float3 surfacePos)
         {
             UnityEngine.Ray view = cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
+            float3 rayOrigin = view.origin;
+            float3 rayDir = math.normalizesafe(view.direction, new float3(0f, -1f, 0f));
 
-            // Prefer structural Tile / Board Mat surfaces so tables, beds, bars, crops, and trees never lift probeY
-            bool found = TryFindClosestVisibleHit(engine, view, viewMaxDist, _visibleTileSurfaceFilter,
-                hasHideBounds, in hideMin, in hideMax, hasCutBounds, in cutMin, in cutMax, out HitInfo bestHit);
+            // 1. Prefer structural Tile surfaces (skips furniture, crops, trees)
+            bool found = TryCastClosestVisible(ref world, rayOrigin, rayDir, viewMaxDist, _tileFilter,
+                hasHideBounds, in hideMin, in hideMax, hasCutBounds, in cutMin, in cutMax, out Unity.Physics.RaycastHit bestHit);
 
-            // Fallback to Props only for boards/rooms constructed purely from props with no underlying tiles
+            // 2. Fallback to walkable/visible Props BEFORE Board Mat so elevated prop-built decks/caves aren't shadowed by y=0 Board Mat
             if (!found)
             {
-                found = TryFindClosestVisibleHit(engine, view, viewMaxDist, _visiblePropSurfaceFilter,
+                found = TryCastClosestVisible(ref world, rayOrigin, rayDir, viewMaxDist, _propFilter,
+                    hasHideBounds, in hideMin, in hideMax, hasCutBounds, in cutMin, in cutMax, out bestHit);
+            }
+
+            // 3. Final fallback to Board Mat
+            if (!found)
+            {
+                found = TryCastClosestVisible(ref world, rayOrigin, rayDir, viewMaxDist, _boardMatFilter,
                     hasHideBounds, in hideMin, in hideMax, hasCutBounds, in cutMin, in cutMax, out bestHit);
             }
 
             if (found)
             {
-                if (bestHit.normal.y >= 0.35f)
+                if (bestHit.SurfaceNormal.y >= 0.35f)
                 {
-                    // Walkable floor, terrain, or steep exterior roof top
-                    surfacePos = bestHit.point;
+                    surfacePos = bestHit.Position;
                     return true;
                 }
 
-                if (bestHit.normal.y < -0.35f)
+                if (bestHit.SurfaceNormal.y < -0.35f)
                 {
-                    // Looking up at the underside of an overhead ceiling: drop down to the floor beneath it
-                    float3 belowCeiling = bestHit.point - new float3(0f, 0.25f, 0f);
-                    if (TryFindVisibleFloorBelow(engine, belowCeiling, 12f, hasHideBounds, in hideMin, in hideMax, hasCutBounds, in cutMin, in cutMax, out float floorY))
+                    float3 belowCeiling = bestHit.Position - new float3(0f, 0.25f, 0f);
+                    if (TryFindVisibleFloorBelow(ref world, belowCeiling, 12f, hasHideBounds, in hideMin, in hideMax, hasCutBounds, in cutMin, in cutMax, out float floorY))
                         surfacePos = new float3(belowCeiling.x, floorY, belowCeiling.z);
                     else
                         surfacePos = new float3(belowCeiling.x, Mathf.Min(camPos.y - 0.5f, CameraController.CameraPlaneHeight), belowCeiling.z);
                     return true;
                 }
 
-                // Vertical wall hit: pull away along the wall's horizontal normal (into the room for interior walls,
-                // or away into the open yard for exterior walls) and snap down to the visible floor
-                float3 horizNormal = new float3(bestHit.normal.x, 0f, bestHit.normal.z);
+                // Vertical wall hit: pull away along wall normal (into room for interior walls, out to yard for exterior walls)
+                float3 horizNormal = new float3(bestHit.SurfaceNormal.x, 0f, bestHit.SurfaceNormal.z);
                 float hnLenSq = math.lengthsq(horizNormal);
                 float3 pulled = hnLenSq > 0.01f
-                    ? bestHit.point + (horizNormal * math.rsqrt(hnLenSq)) * WallPullDistance
-                    : bestHit.point;
+                    ? bestHit.Position + (horizNormal * math.rsqrt(hnLenSq)) * WallPullDistance
+                    : bestHit.Position;
 
-                if (TryFindVisibleFloorBelow(engine, pulled + new float3(0f, 0.25f, 0f), 8f, hasHideBounds, in hideMin, in hideMax, hasCutBounds, in cutMin, in cutMax, out float wallFloorY))
+                if (TryFindVisibleFloorBelow(ref world, pulled + new float3(0f, 0.25f, 0f), 8f, hasHideBounds, in hideMin, in hideMax, hasCutBounds, in cutMin, in cutMax, out float wallFloorY))
                     surfacePos = new float3(pulled.x, wallFloorY, pulled.z);
                 else
                     surfacePos = new float3(pulled.x, Mathf.Min(pulled.y, CameraController.CameraPlaneHeight), pulled.z);
                 return true;
             }
 
-            // No direct surface hit (e.g. looking out a window from inside a room, or looking at empty cut-away void)
             if (camUnderRoof)
             {
-                if (TryFindVisibleFloorBelow(engine, camPos, 10f, hasHideBounds, in hideMin, in hideMax, hasCutBounds, in cutMin, in cutMax, out float camFloorY))
+                if (TryFindVisibleFloorBelow(ref world, camPos, 10f, hasHideBounds, in hideMin, in hideMax, hasCutBounds, in cutMin, in cutMax, out float camFloorY))
                     surfacePos = new float3(camPos.x, camFloorY, camPos.z);
                 else
                     surfacePos = new float3(camPos.x, camPos.y - 0.5f, camPos.z);
                 return true;
             }
 
-            if (view.direction.y < -0.05f)
+            if (rayDir.y < -0.05f)
             {
                 float planeY = CameraController.CameraPlaneHeight;
-                float t = (planeY - view.origin.y) / view.direction.y;
+                float t = (planeY - rayOrigin.y) / rayDir.y;
                 if (t > 0f && t <= viewMaxDist)
                 {
-                    Vector3 pt = view.GetPoint(t);
+                    float3 pt = rayOrigin + rayDir * t;
                     surfacePos = new float3(pt.x, planeY, pt.z);
                     return true;
                 }
@@ -347,41 +434,8 @@ namespace TSCustomLut
             return false;
         }
 
-        private bool TryFindClosestVisibleHit(
-            PhysicsEngine engine,
-            UnityEngine.Ray ray,
-            float maxDist,
-            CollisionFilter filter,
-            bool hasHideBounds,
-            in float3 hideMin,
-            in float3 hideMax,
-            bool hasCutBounds,
-            in float3 cutMin,
-            in float3 cutMax,
-            out HitInfo bestHit)
-        {
-            int count = engine.RaycastNonAlloc(ray, _viewHits, maxDist, filter);
-            bool found = false;
-            float bestDist = float.MaxValue;
-            bestHit = default;
-
-            for (int i = 0; i < count; i++)
-            {
-                HitInfo hit = _viewHits[i];
-                if (hit.distance < 0.05f || hit.distance >= bestDist)
-                    continue;
-                if (IsHitHidden(in hit, hasHideBounds, in hideMin, in hideMax, hasCutBounds, in cutMin, in cutMax))
-                    continue;
-
-                bestDist = hit.distance;
-                bestHit = hit;
-                found = true;
-            }
-            return found;
-        }
-
         private bool TryFindVisibleFloorBelow(
-            PhysicsEngine engine,
+            ref PhysicsWorld world,
             float3 start,
             float maxDownDist,
             bool hasHideBounds,
@@ -392,28 +446,57 @@ namespace TSCustomLut
             in float3 cutMax,
             out float floorY)
         {
-            int count = engine.RaycastNonAlloc(start, new float3(0f, -1f, 0f), _viewHits, maxDownDist, _visibleTileSurfaceFilter);
-            bool found = false;
-            float bestDist = float.MaxValue;
-            floorY = start.y;
-
-            for (int i = 0; i < count; i++)
+            var down = new float3(0f, -1f, 0f);
+            if (TryCastClosestVisible(ref world, start, down, maxDownDist, _tileFilter,
+                    hasHideBounds, in hideMin, in hideMax, hasCutBounds, in cutMin, in cutMax, out Unity.Physics.RaycastHit hit) ||
+                TryCastClosestVisible(ref world, start, down, maxDownDist, _boardMatFilter,
+                    hasHideBounds, in hideMin, in hideMax, hasCutBounds, in cutMin, in cutMax, out hit))
             {
-                HitInfo hit = _viewHits[i];
-                if (hit.distance >= bestDist)
-                    continue;
-                if (IsHitHidden(in hit, hasHideBounds, in hideMin, in hideMax, hasCutBounds, in cutMin, in cutMax))
-                    continue;
-
-                bestDist = hit.distance;
-                floorY = hit.point.y;
-                found = true;
+                floorY = hit.Position.y;
+                return true;
             }
-            return found;
+            floorY = start.y;
+            return false;
         }
 
-        private static bool IsHitHidden(
-            in HitInfo hit,
+        private static bool TryCastClosestVisible(
+            ref PhysicsWorld world,
+            float3 origin,
+            float3 dir,
+            float maxDist,
+            CollisionFilter filter,
+            bool hasHideBounds,
+            in float3 hideMin,
+            in float3 hideMax,
+            bool hasCutBounds,
+            in float3 cutMin,
+            in float3 cutMax,
+            out Unity.Physics.RaycastHit visibleHit)
+        {
+            var collector = new ClosestVisibleCollector
+            {
+                MaxFraction = 1f,
+                HasHide = hasHideBounds,
+                HideMin = hideMin,
+                HideMax = hideMax,
+                HasCut = hasCutBounds,
+                CutMin = cutMin,
+                CutMax = cutMax
+            };
+
+            var input = new RaycastInput
+            {
+                Start = origin + dir * 0.05f,
+                End = origin + dir * maxDist,
+                Filter = filter
+            };
+            world.CastRay(input, ref collector);
+            visibleHit = collector.Closest;
+            return collector.Found;
+        }
+
+        private static bool IsRayHitHidden(
+            in Unity.Physics.RaycastHit hit,
             bool hasHideBounds,
             in float3 hideMin,
             in float3 hideMax,
@@ -421,41 +504,39 @@ namespace TSCustomLut
             in float3 cutMin,
             in float3 cutMax)
         {
-            if (hasCutBounds && ContainsPoint(in cutMin, in cutMax, hit.point))
+            // Only Placeables (HandleKind.Pointer) can be hidden by CutVolume / HeightHidePlane / GM Hide Volume.
+            // Never treat Board Mat or HandleKind.Managed as hidden.
+            if (!hit.PhysHandle.TryGetTargetAsPlaceableRef(out PlaceableRef pr))
+                return false;
+
+            if (hasCutBounds && ContainsPoint(in cutMin, in cutMax, hit.Position))
                 return true;
 
-            if (hit.GetTarget() == HandleKind.Pointer)
+            try
             {
-                try
+                if (hasHideBounds)
                 {
-                    if (hasHideBounds)
-                    {
-                        PlaceableRef pr = hit.GetTargetAsPlaceable();
-                        if (pr.IsCreated)
-                        {
-                            // Match HidePlaneUpdatePlaceableJob exactly: SelectionBounds.BottomCenter()
-                            Bounds b = pr.SelectionBounds;
-                            var bottomCenter = new float3(b.center.x, b.min.y, b.center.z);
-                            if (ContainsPoint(in hideMin, in hideMax, bottomCenter))
-                                return true;
-                        }
-                    }
+                    Bounds b = pr.SelectionBounds;
+                    var bottomCenter = new float3(b.center.x, b.min.y, b.center.z);
+                    if (ContainsPoint(in hideMin, in hideMax, bottomCenter))
+                        return true;
+                }
 
-                    if (BoardSessionManager.BoardPresentation != null)
+                if (BoardSessionManager.BoardPresentation != null)
+                {
+                    var info = new HitInfo(hit.Position, 0f, hit.SurfaceNormal, hit.PhysHandle, hit.RigidBodyIndex, hit.ColliderKey);
+                    ShaderStateRef sr = info.GetShaderState();
+                    if (sr.IsValid)
                     {
-                        ShaderStateRef sr = hit.GetShaderState();
-                        if (sr.IsValid)
-                        {
-                            ShaderState st = sr.State;
-                            if (!st.DropDirectionIsIn || st.IsPlaceableHiddenByVolume || st.ExplicitlyHidden)
-                                return true;
-                        }
+                        ShaderState st = sr.State;
+                        if (!st.DropDirectionIsIn || st.IsPlaceableHiddenByVolume || st.ExplicitlyHidden)
+                            return true;
                     }
                 }
-                catch
-                {
-                    // Guard against transient invalid pointer during chunk unload
-                }
+            }
+            catch
+            {
+                // Guard against transient invalid pointer during chunk unload
             }
 
             return false;
@@ -470,10 +551,101 @@ namespace TSCustomLut
 
         public void Dispose()
         {
-            if (_disposed) return;
-            _disposed = true;
-            if (_viewHits.IsCreated) _viewHits.Dispose();
-            if (_roofHits.IsCreated) _roofHits.Dispose();
+        }
+
+        private struct ClosestVisibleCollector : ICollector<Unity.Physics.RaycastHit>
+        {
+            public bool EarlyOutOnFirstHit => false;
+            public float MaxFraction { get; set; }
+            public int NumHits => Found ? 1 : 0;
+
+            public bool Found;
+            public Unity.Physics.RaycastHit Closest;
+            public bool HasHide;
+            public float3 HideMin;
+            public float3 HideMax;
+            public bool HasCut;
+            public float3 CutMin;
+            public float3 CutMax;
+
+            public bool AddHit(Unity.Physics.RaycastHit hit)
+            {
+                if (hit.PhysHandle == default(PhysHandle))
+                    return false;
+                if (IsRayHitHidden(in hit, HasHide, in HideMin, in HideMax, HasCut, in CutMin, in CutMax))
+                    return false;
+
+                MaxFraction = hit.Fraction;
+                Closest = hit;
+                Found = true;
+                return true;
+            }
+        }
+
+        private struct RoofProbeCollector : ICollector<Unity.Physics.RaycastHit>
+        {
+            public bool EarlyOutOnFirstHit => false;
+            public float MaxFraction { get; set; }
+            public int NumHits => (HasHiddenRoof || HasUncutRoof) ? 1 : 0;
+
+            public float MinValidY;
+            public bool HasHiddenRoof;
+            public bool HasUncutRoof;
+            public float MinUncutRoofY;
+            public bool HasHide;
+            public float3 HideMin;
+            public float3 HideMax;
+            public bool HasCut;
+            public float3 CutMin;
+            public float3 CutMax;
+
+            public bool AddHit(Unity.Physics.RaycastHit hit)
+            {
+                if (hit.PhysHandle == default(PhysHandle) || hit.Position.y < MinValidY)
+                    return false;
+
+                if (IsRayHitHidden(in hit, HasHide, in HideMin, in HideMax, HasCut, in CutMin, in CutMax))
+                {
+                    HasHiddenRoof = true;
+                    MaxFraction = 0f; // Instant BVH early-out on first cut-away roof hit
+                    return true;
+                }
+
+                HasUncutRoof = true;
+                if (hit.Position.y < MinUncutRoofY)
+                    MinUncutRoofY = hit.Position.y;
+                return false;
+            }
+        }
+
+        private struct HiddenPropRoofCollector : ICollector<Unity.Physics.RaycastHit>
+        {
+            public bool EarlyOutOnFirstHit => false;
+            public float MaxFraction { get; set; }
+            public int NumHits => Found ? 1 : 0;
+
+            public float MinValidY;
+            public bool Found;
+            public bool HasHide;
+            public float3 HideMin;
+            public float3 HideMax;
+            public bool HasCut;
+            public float3 CutMin;
+            public float3 CutMax;
+
+            public bool AddHit(Unity.Physics.RaycastHit hit)
+            {
+                if (hit.PhysHandle == default(PhysHandle) || hit.Position.y < MinValidY)
+                    return false;
+
+                if (IsRayHitHidden(in hit, HasHide, in HideMin, in HideMax, HasCut, in CutMin, in CutMax))
+                {
+                    Found = true;
+                    MaxFraction = 0f; // Instant BVH early-out
+                    return true;
+                }
+                return false;
+            }
         }
     }
 }

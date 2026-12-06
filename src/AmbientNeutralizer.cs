@@ -69,7 +69,7 @@ namespace TSCustomLut
                 {
                     _origSky = curSky;
                     RenderSettings.ambientSkyColor = nextSky;
-                    _appliedSky = RenderSettings.ambientSkyColor;
+                    _appliedSky = nextSky;
                     _modifiedSky = true;
                 }
 
@@ -81,7 +81,7 @@ namespace TSCustomLut
                     {
                         _origEquator = curEq;
                         RenderSettings.ambientEquatorColor = nextEq;
-                        _appliedEquator = RenderSettings.ambientEquatorColor;
+                        _appliedEquator = nextEq;
                         _modifiedEquator = true;
                     }
 
@@ -91,7 +91,7 @@ namespace TSCustomLut
                     {
                         _origGround = curGnd;
                         RenderSettings.ambientGroundColor = nextGnd;
-                        _appliedGround = RenderSettings.ambientGroundColor;
+                        _appliedGround = nextGnd;
                         _modifiedGround = true;
                     }
                 }
@@ -106,7 +106,7 @@ namespace TSCustomLut
                 {
                     _origFog = curFog;
                     RenderSettings.fogColor = nextFog;
-                    _appliedFog = RenderSettings.fogColor;
+                    _appliedFog = nextFog;
                     _modifiedFog = true;
                 }
             }
@@ -120,7 +120,7 @@ namespace TSCustomLut
                 {
                     _origRefl = curRefl;
                     RenderSettings.reflectionIntensity = nextRefl;
-                    _appliedRefl = RenderSettings.reflectionIntensity;
+                    _appliedRefl = nextRefl;
                     _modifiedRefl = true;
                 }
             }

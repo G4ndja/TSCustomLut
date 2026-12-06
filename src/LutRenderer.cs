@@ -176,11 +176,14 @@ namespace TSCustomLut
         private RenderTexture _adaptedPrev;
         private RenderTexture _adaptedCur;
 
-        // Cached camera & board state (zero per-frame GetComponent)
+        // Cached camera & board state (zero per-frame GetComponent / reflection)
         private Camera _cachedCamera;
         private PostProcessLayer _cachedPpLayer;
+        private bool _cachedLayerHasBundle;
+        private bool _cachedLayerWasEnabled;
         private int _lastVolumeMask;
         private int _lastAllCamerasCount;
+        private Camera[] _allCamerasBuf = new Camera[16];
         private Guid _lastBoardId;
         private bool _usingPPv2;
 
@@ -659,33 +662,41 @@ namespace TSCustomLut
             {
                 _cachedCamera = cam;
                 _cachedPpLayer = cam != null ? cam.GetComponent<PostProcessLayer>() : null;
+                _cachedLayerHasBundle = false;
+                _cachedLayerWasEnabled = false;
                 _lastVolumeMask = 0;
                 _lastAllCamerasCount = -1;
                 _needsInitialSnap = true;
-
-                if (_cachedPpLayer != null)
-                {
-                    EnsureBundleRegistered(_cachedPpLayer);
-                    SyncVolumeLayer(_cachedPpLayer);
-                }
             }
 
             if (_cachedPpLayer == null || !_cachedPpLayer.isActiveAndEnabled)
+            {
+                _cachedLayerWasEnabled = false;
                 return false;
+            }
 
-            if (_cachedPpLayer.volumeLayer.value != _lastVolumeMask)
+            if (!_cachedLayerWasEnabled || !_cachedLayerHasBundle)
+            {
+                _cachedLayerWasEnabled = true;
+                EnsureBundleRegistered(_cachedPpLayer);
+                _cachedLayerHasBundle = HasBundle(_cachedPpLayer);
                 SyncVolumeLayer(_cachedPpLayer);
+            }
+            else if (_cachedPpLayer.volumeLayer.value != _lastVolumeMask)
+            {
+                SyncVolumeLayer(_cachedPpLayer);
+            }
 
-            // Ensure secondary PPv2 cameras (Photo Mode, cutscenes) also have TSCustomLutEffect registered
+            // Ensure active secondary PPv2 cameras (Photo Mode, cutscenes) also have TSCustomLutEffect registered
             // so _vanillaKillVolume never strips their vanilla ColorGrading without replacing it.
             int camCount = Camera.allCamerasCount;
             if (camCount != _lastAllCamerasCount)
             {
                 _lastAllCamerasCount = camCount;
-                RegisterOnOtherPPv2Cameras();
+                RegisterOnOtherPPv2Cameras(camCount);
             }
 
-            return HasBundle(_cachedPpLayer);
+            return _cachedLayerHasBundle;
         }
 
         private static bool HasBundle(PostProcessLayer layer)
@@ -696,15 +707,19 @@ namespace TSCustomLut
             return false;
         }
 
-        private void RegisterOnOtherPPv2Cameras()
+        private void RegisterOnOtherPPv2Cameras(int camCount)
         {
-            Camera[] cams = Camera.allCameras;
-            for (int i = 0; i < cams.Length; i++)
+            if (camCount <= 0) return;
+            if (_allCamerasBuf.Length < camCount)
+                _allCamerasBuf = new Camera[camCount];
+            int filled = Camera.GetAllCameras(_allCamerasBuf);
+            for (int i = 0; i < filled; i++)
             {
-                Camera c = cams[i];
-                if (c == null || c == _cachedCamera) continue;
+                Camera c = _allCamerasBuf[i];
+                _allCamerasBuf[i] = null;
+                if (c == null || c == _cachedCamera || !c.isActiveAndEnabled) continue;
                 var layer = c.GetComponent<PostProcessLayer>();
-                if (layer != null && !HasBundle(layer))
+                if (layer != null && layer.isActiveAndEnabled && !HasBundle(layer))
                     EnsureBundleRegistered(layer);
             }
         }
@@ -713,8 +728,11 @@ namespace TSCustomLut
         {
             try
             {
-                if (HasBundle(layer)) return;
-                ReloadBaseTypesMethod?.Invoke(PostProcessManager.instance, null);
+                if (layer == null || !layer.isActiveAndEnabled || HasBundle(layer)) return;
+
+                // Only reload PostProcessManager base types if TSCustomLutEffect isn't already registered
+                if (!PostProcessManager.instance.settingsTypes.ContainsKey(typeof(TSCustomLutEffect)))
+                    ReloadBaseTypesMethod?.Invoke(PostProcessManager.instance, null);
 
                 // Release previous bundles cleanly before re-initializing so renderers don't leak
                 if (BundleReleaseMethod != null && LayerBundlesField?.GetValue(layer) is System.Collections.Generic.Dictionary<Type, PostProcessBundle> oldBundles)
@@ -831,6 +849,7 @@ namespace TSCustomLut
             if (!active)
             {
                 // Hold: Before -> temporarily bypass grading & ambient neutralize WITHOUT resetting adaptation or indoor smoothing
+                _indoorDetector.CancelPendingCycle();
                 _ambientNeutralizer.Restore();
                 DetachFallback();
                 return;
