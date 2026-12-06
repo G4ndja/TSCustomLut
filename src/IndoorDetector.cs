@@ -1,3 +1,4 @@
+using System;
 using Bouncyrock.Physics;
 using Unity.Mathematics;
 using Unity.Physics;
@@ -7,9 +8,10 @@ namespace TSCustomLut
 {
     /// <summary>
     /// Ultra-lightweight roof/ceiling detector for TaleSpire interiors.
-    /// Casts 5 upward rays against Tile + TileHidden layers at 10 Hz (< 0.005 ms CPU, 0 GC allocs)
-    /// so building roofs, upper floors, and dungeon ceilings trigger smooth indoor darkening
-    /// while outdoor trees ("Props") never cause false positives.
+    /// Casts 5 upward rays at 10 Hz (< 0.005 ms CPU, 0 GC allocs) against TileHidden + Tile layers.
+    /// Counts a probe as indoors only if the overhead roof is cut-away (TileHidden) OR the physical
+    /// camera itself is underneath the visible ceiling (prevents outdoor false positives when looking
+    /// down at an uncut tavern roof from above).
     /// </summary>
     internal sealed class IndoorDetector
     {
@@ -19,7 +21,8 @@ namespace TSCustomLut
         private const float MinCeilingClearance = 0.75f;
         private const float SmoothSpeed = 4.5f;
 
-        private readonly CollisionFilter _roofFilter = BouncePhysicsLayers.GetQueryFilterByLayerNames("Tile", "TileHidden");
+        private readonly CollisionFilter _hiddenRoofFilter = BouncePhysicsLayers.GetQueryFilterByLayerNames("TileHidden");
+        private readonly CollisionFilter _visibleRoofFilter = BouncePhysicsLayers.GetQueryFilterByLayerNames("Tile");
         private readonly float2[] _offsets =
         {
             new float2(0f, 0f),
@@ -94,6 +97,7 @@ namespace TSCustomLut
                 return 0f;
 
             Vector3 focus = CameraController.Position;
+            float3 camPos = CameraController.CameraPosition;
             float planeY = CameraController.CameraPlaneHeight;
             float probeY = Mathf.Max(planeY, _bounds.Min.y) + 0.55f;
             float ceilingTop = _bounds.Max.y + 1.5f;
@@ -116,15 +120,25 @@ namespace TSCustomLut
                     continue;
 
                 var origin = new float3(x, probeY, z);
-                if (engine.Raycast(origin, up, out HitInfo hit, maxDist, _roofFilter) &&
-                    hit.point.y >= probeY + MinCeilingClearance)
+
+                // 1. Roof cut away via HideHeightPlane / CutVolume -> player is explicitly peering inside
+                if (engine.Raycast(origin, up, out HitInfo hiddenHit, maxDist, _hiddenRoofFilter) &&
+                    hiddenHit.point.y >= probeY + MinCeilingClearance)
+                {
+                    covered += w;
+                    continue;
+                }
+
+                // 2. Uncut ceiling/cave roof -> only counts as indoors if the physical camera is under that ceiling
+                if (engine.Raycast(origin, up, out HitInfo visHit, maxDist, _visibleRoofFilter) &&
+                    visHit.point.y >= probeY + MinCeilingClearance &&
+                    camPos.y < visHit.point.y + 0.5f)
                 {
                     covered += w;
                 }
             }
 
             float rawRatio = totalWeight > 0f ? Mathf.Clamp01(covered / totalWeight) : 0f;
-            // Filter out single stray wall/eave hits outdoors while smoothly reaching 1.0 inside any room/corridor
             return Mathf.SmoothStep(0.18f, 0.68f, rawRatio);
         }
     }

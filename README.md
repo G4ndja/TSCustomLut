@@ -3,19 +3,20 @@
 > ⚠️ **Vibecoded Mod** — Built with AI in Google Antigravity. Open-source under the MIT License.  
 > ⚠️ **Vibecoded мод** — навайбкожен с помощью ИИ в Google Antigravity. Открытый исходный код под лицензией MIT.
 
-Client-side HDR tonemapping (**AgX**, **AgX Punchy**, **ACES Filmic**), GPU **Auto/Local Exposure**, and custom **3D LUT** (`.cube` / `.png`) color grading for TaleSpire (BepInEx 5).  
-Клиентский мод для честного HDR-тонемаппинга (**AgX**, **AgX Punchy**, **ACES Filmic**), GPU-адаптации / локальной экспозиции и кастомных **3D LUT** (`.cube` / `.png`) в TaleSpire (BepInEx 5).
+Client-side HDR tonemapping (**AgX**, **AgX Punchy**, **ACES Filmic**), GPU **Histogram Auto Exposure**, **3D Bilateral Grid Local Exposure**, **Indoor Darkening**, and custom **3D LUT** (`.cube` / `.png`) color grading for TaleSpire (BepInEx 5).  
+Клиентский мод для честного HDR-тонемаппинга (**AgX**, **AgX Punchy**, **ACES Filmic**), гистограммной **GPU-автоэкспозиции**, **3D Bilateral Grid локальной экспозиции**, **затемнения помещений** и кастомных **3D LUT** (`.cube` / `.png`) в TaleSpire (BepInEx 5).
 
 ---
 
 ## English
 
 ### Features
-- **True HDR Tonemappers**: Switch between **AgX**, **AgX Punchy**, **ACES Filmic**, or **Vanilla** — runs directly inside TaleSpire's linear HDR post-processing pipeline while automatically preserving TaleSpire's **Atmosphere Settings → Exposure** slider for dark nights and pitch-black dungeons.
-- **Custom 3D LUTs (`.cube` & `.png`)**: Drop standard `.cube` (17³–64³) or 2D `.png` LUTs (horizontal/vertical strips and `64×64` / `512×512` square grids/HaldCLUTs) into the `LUTs/` folder and click **Reload** without restarting the game.
-- **Built-in Looks**: Includes 5 ready-to-use presets (*Dark Fantasy*, *Warm Candlelight*, *Cold North*, *Cinematic Teal & Orange*, *Noir*).
-- **GPU Auto & Local Exposure**: Mood-preserving eye adaptation (with **Auto Bias**, **Min/Max EV**, and **Adapt Speed**) plus local shadow lift and highlight compression with zero CPU stalls.
-- **Fine-Tuning, Comparison & EN/RU UI**: Exposure, luminance-preserving Temperature & Tint, Contrast, Saturation, Gamma, LUT Intensity, **Hold: Before**, **Split-Screen**, and a live **EN / RU** toggle right in the header (English by default).
+- **True HDR Tonemappers**: Switch between **AgX**, **AgX Punchy**, **ACES Filmic**, or **Vanilla** — runs directly inside TaleSpire's linear HDR post-processing pipeline (including Photo Mode & cutscenes) while preserving TaleSpire's **Atmosphere Settings → Exposure** slider for dark nights and pitch-black dungeons.
+- **GPU Histogram Auto Exposure**: Smooth eye adaptation with percentile trimming (ignores pitch-black cut edges and bright specular spikes) and separate **Bright / Dark** adaptation speeds.
+- **3D Bilateral Grid Local Exposure**: Edge-preserving shadow lift, highlight compression (while keeping torches, fireplaces, and magic glowing brightly), and **Detail Clarity** with zero halos.
+- **Indoor Darkening**: Lightweight roof/ceiling detection that gently dims leaking ambient light inside roofed rooms and dungeons while preserving warm torch and fireplace light pools.
+- **Custom 3D LUTs (`.cube` & `.png`)**: Drop `.cube` (including hybrid 1D+3D shaper LUTs) or `.png` LUTs (horizontal/vertical strips and `64×64` / `512×512` square grids/HaldCLUTs) into `LUTs/` and click **Reload** without restarting the game. Includes 5 built-in presets (*Dark Fantasy*, *Warm Candlelight*, *Cold North*, *Cinematic Teal & Orange*, *Noir*).
+- **Fine-Tuning & EN/RU UI**: Exposure, luminance-preserving Temperature & Tint, Contrast, Saturation, Gamma, LUT Intensity, instant **Hold: Before** comparison, and a live **EN / RU** toggle right in the header (English by default).
 
 ### Controls
 - **`F4`** — Open / close the `TSCustomLut` window (`Esc` closes the window). You can rebind the hotkey in your mod manager's **Config editor**.
@@ -32,11 +33,12 @@ Licensed under the [MIT License](LICENSE).
 ## Русский
 
 ### Возможности
-- **Честные HDR-тонемапперы**: переключение между **AgX**, **AgX Punchy**, **ACES Filmic** и **Vanilla** — шейдер работает напрямую в линейном HDR-стеке TaleSpire и сохраняет работу игрового ползунка **Atmosphere Settings → Exposure** для тёмных ночей и подземелий.
-- **Кастомные 3D LUT (`.cube` и `.png`)**: просто закиньте `.cube` (17³–64³) или 2D `.png` LUT-файлы (горизонтальные/вертикальные полосы и квадратные `64×64` / `512×512` сетки/HaldCLUT) в папку `LUTs/` и нажмите **Обновить** без перезапуска игры.
-- **Встроенные пресеты**: 5 готовых профилей из коробки (*Dark Fantasy*, *Warm Candlelight*, *Cold North*, *Cinematic Teal & Orange*, *Noir*).
-- **GPU-автоэкспозиция и локальная экспозиция**: бережная адаптация яркости с сохранением атмосферы (**Смещение авто**, **Мин/Макс EV**, **Скорость адаптации**) и локальное вытягивание глубоких теней / сжатие пересветов без нагрузки на CPU.
-- **Тонкая настройка, сравнение и языки `EN / RU`**: экспозиция, баланс белого без сдвига яркости, контраст, насыщенность, гамма, сила LUT, кнопка **Удерж.: До**, режим **Сравнение (Split-Screen)** и переключатель **EN / RU** прямо в шапке окна (по умолчанию английский).
+- **Честные HDR-тонемапперы**: переключение между **AgX**, **AgX Punchy**, **ACES Filmic** и **Vanilla** — работает напрямую в линейном HDR-стеке TaleSpire (включая фоторежим и катсцены) и сохраняет работу игрового ползунка **Atmosphere Settings → Exposure** для тёмных ночей и подземелий.
+- **Гистограммная GPU-автоэкспозиция**: плавная адаптация яркости с отсечением процентилей (игнорирует чёрные края среза и резкие блики) и раздельной скоростью адаптации **на свет / в тень**.
+- **3D Bilateral Grid локальная экспозиция**: подъём глубоких теней и сжатие широких пересветов без ореолов вокруг факелов и крыш (с защитой яркого свечения огня и магии) + ползунок **Чёткость деталей**.
+- **Затемнение помещений (Indoor Darkening)**: лёгкое определение крыши/перекрытий, приглушающее «протекающий» ambient в закрытых комнатах и данжах при сохранении тёплого света от факелов и каминов.
+- **Кастомные 3D LUT (`.cube` и `.png`)**: закиньте `.cube` (включая гибридные 1D+3D) или `.png` LUT (горизонтальные/вертикальные полосы и квадратные `64×64` / `512×512` сетки/HaldCLUT) в папку `LUTs/` и нажмите **Обновить** без перезапуска игры. Встроено 5 готовых пресетов (*Dark Fantasy*, *Warm Candlelight*, *Cold North*, *Cinematic Teal & Orange*, *Noir*).
+- **Тонкая настройка и языки `EN / RU`**: экспозиция, баланс белого без сдвига яркости, контраст, насыщенность, гамма, сила LUT, мгновенная кнопка **Удерж.: До** и переключатель **EN / RU** в шапке окна (по умолчанию английский).
 
 ### Управление
 - **`F4`** — открыть / закрыть окно `TSCustomLut` (`Esc` закрывает окно). Клавишу можно переназначить во вкладке **Config editor** менеджера модов.

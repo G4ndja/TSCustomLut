@@ -13,6 +13,8 @@ namespace TSCustomLut
     /// <summary>
     /// Post-Processing Stack v2 AfterStack effect so TSCustomLut executes directly on
     /// TaleSpire's unclamped Linear HDR buffer (after Bloom/TAA/AO/DoF, before FinalPass).
+    /// Runs on all active PPv2 cameras (including Photo Mode / cutscenes) so secondary cameras
+    /// never receive raw untonemapped HDR while only TargetCamera updates temporal adaptation state.
     /// </summary>
     [Serializable]
     [PostProcess(typeof(TSCustomLutEffectRenderer), PostProcessEvent.AfterStack, "TSCustomLut/ColorGrading", false)]
@@ -21,7 +23,7 @@ namespace TSCustomLut
         public override bool IsEnabledAndSupported(PostProcessRenderContext context)
         {
             var r = LutRenderer.ActiveInstance;
-            return enabled.value && r != null && r.IsReadyForPPv2 && context.camera == r.TargetCamera;
+            return enabled.value && r != null && r.IsReadyForPPv2 && !context.isSceneView;
         }
     }
 
@@ -30,12 +32,13 @@ namespace TSCustomLut
         public override void Render(PostProcessRenderContext context)
         {
             var renderer = LutRenderer.ActiveInstance;
-            if (renderer == null || !renderer.IsReadyForPPv2 || context.camera != renderer.TargetCamera)
+            if (renderer == null || !renderer.IsReadyForPPv2)
             {
                 context.command.Blit(context.source, context.destination);
                 return;
             }
-            renderer.RenderIntoCommandBuffer(context.command, context.source, context.destination, context.width, context.height);
+            bool isPrimary = context.camera == renderer.TargetCamera;
+            renderer.RenderIntoCommandBuffer(context.command, context.source, context.destination, context.width, context.height, isPrimary);
         }
     }
 
@@ -63,7 +66,6 @@ namespace TSCustomLut
         private static readonly int IdLutIntensity = Shader.PropertyToID("_LutIntensity");
         private static readonly int IdLutDomainMin = Shader.PropertyToID("_LutDomainMin");
         private static readonly int IdLutDomainMax = Shader.PropertyToID("_LutDomainMax");
-        private static readonly int IdSplitPos = Shader.PropertyToID("_SplitPos");
 
         private static readonly int IdAutoExpEnabled = Shader.PropertyToID("_AutoExposureEnabled");
         private static readonly int IdAutoExpMinEv = Shader.PropertyToID("_AutoExposureMinEv");
@@ -76,13 +78,14 @@ namespace TSCustomLut
         private static readonly int IdLocalDetail = Shader.PropertyToID("_LocalDetail");
         private static readonly int IdIndoorDarken = Shader.PropertyToID("_IndoorDarken");
         private static readonly int IdIndoorTorchPreserve = Shader.PropertyToID("_IndoorTorchPreserve");
-        private static readonly int IdBilateralGridTex = Shader.PropertyToID("_BilateralGridTex");
 
-        private static readonly int IdBlurDir = Shader.PropertyToID("_BlurDir");
-        private static readonly int IdPrevAdaptedTex = Shader.PropertyToID("_PrevAdaptedTex");
-        private static readonly int IdAdaptFactor = Shader.PropertyToID("_AdaptFactor");
-        private static readonly int IdLocalLumaTex = Shader.PropertyToID("_LocalLumaTex");
-        private static readonly int IdAdaptedLumaTex = Shader.PropertyToID("_AdaptedLumaTex");
+        // Namespaced global shader IDs to avoid any collision with sibling graphics mods
+        private static readonly int IdBilateralGridTex = Shader.PropertyToID("_TSCustomLut_BilateralGridTex");
+        private static readonly int IdBlurDir = Shader.PropertyToID("_TSCustomLut_BlurDir");
+        private static readonly int IdLumaStep = Shader.PropertyToID("_TSCustomLut_LumaStep");
+        private static readonly int IdPrevAdaptedTex = Shader.PropertyToID("_TSCustomLut_PrevAdaptedTex");
+        private static readonly int IdLocalLumaTex = Shader.PropertyToID("_TSCustomLut_LocalLumaTex");
+        private static readonly int IdAdaptedLumaTex = Shader.PropertyToID("_TSCustomLut_AdaptedLumaTex");
 
         // Compute Histogram & Bilateral Grid property IDs
         private static readonly int IdLogLumaTex = Shader.PropertyToID("_LogLumaTex");
@@ -143,7 +146,7 @@ namespace TSCustomLut
         private ComputeBuffer _adaptedStateBuffer;
         private RenderTexture _adaptedUavRT;
 
-        // 3D Bilateral Grid Compute resources (32 x 18 x 16)
+        // 3D Bilateral Grid Compute resources (32 x 18 x 16 RGFloat)
         private ComputeShader _bilateralCs;
         private int _kernelGridClear = -1;
         private int _kernelGridSplat = -1;
@@ -164,14 +167,14 @@ namespace TSCustomLut
         private RenderTexture _adaptedPrev;
         private RenderTexture _adaptedCur;
 
-        // Cached camera -> PostProcessLayer lookup (zero per-frame GetComponent)
+        // Cached camera & board state (zero per-frame GetComponent)
         private Camera _cachedCamera;
         private PostProcessLayer _cachedPpLayer;
+        private Guid _lastBoardId;
         private bool _usingPPv2;
 
         // Per-frame cached exposure parameters (zero allocations in Render)
-        private bool _adaptationSeeded;
-        private bool _forceSnap;
+        private bool _needsInitialSnap = true;
         private bool _needHistogram;
         private bool _needLocalBlur;
         private float _lowPct;
@@ -221,9 +224,16 @@ namespace TSCustomLut
                     return;
                 }
 
-                using var ms = new MemoryStream();
-                stream.CopyTo(ms);
-                _bundle = AssetBundle.LoadFromMemory(ms.ToArray());
+                byte[] bytes = new byte[stream.Length];
+                int read = 0;
+                while (read < bytes.Length)
+                {
+                    int n = stream.Read(bytes, read, bytes.Length - read);
+                    if (n <= 0) break;
+                    read += n;
+                }
+
+                _bundle = AssetBundle.LoadFromMemory(bytes);
                 if (_bundle == null)
                 {
                     _log?.LogError("Failed to load shader AssetBundle from memory.");
@@ -347,6 +357,16 @@ namespace TSCustomLut
             _fallbackCmdSimple.Blit(IdTempRT, BuiltinRenderTextureType.CameraTarget, _material, 0);
             _fallbackCmdSimple.ReleaseTemporaryRT(IdTempRT);
 
+            RebuildFallbackExposureCmd();
+        }
+
+        private void RebuildFallbackExposureCmd()
+        {
+            bool wasAttached = _attachedFallbackCamera != null && _attachedFallbackCmd == _fallbackCmdExposure;
+            Camera prevCam = _attachedFallbackCamera;
+            if (wasAttached) DetachFallback();
+
+            _fallbackCmdExposure?.Dispose();
             _fallbackCmdExposure = new CommandBuffer { name = "TSCustomLut.FallbackExposure" };
             _fallbackCmdExposure.GetTemporaryRT(IdTempRT, -1, -1, 0, FilterMode.Bilinear, RenderTextureFormat.DefaultHDR);
             _fallbackCmdExposure.Blit(BuiltinRenderTextureType.CameraTarget, IdTempRT);
@@ -355,6 +375,13 @@ namespace TSCustomLut
             _fallbackCmdExposure.ReleaseTemporaryRT(IdLumaB);
             _fallbackCmdExposure.ReleaseTemporaryRT(IdLumaA);
             _fallbackCmdExposure.ReleaseTemporaryRT(IdTempRT);
+
+            if (wasAttached && prevCam != null)
+            {
+                _attachedFallbackCamera = prevCam;
+                _attachedFallbackCmd = _fallbackCmdExposure;
+                _attachedFallbackCamera.AddCommandBuffer(FallbackEvent, _fallbackCmdExposure);
+            }
         }
 
         private static RenderTexture CreateClearedAdaptationRT(RenderTextureFormat format, bool randomWrite)
@@ -374,16 +401,16 @@ namespace TSCustomLut
             return rt;
         }
 
-        private void EnsureAdaptationResources()
+        private void EnsureAdaptationResources(bool ppv2Ready)
         {
-            if (_useComputeHistogram)
+            if (_useComputeHistogram && ppv2Ready)
             {
                 if (_adaptedUavRT == null || !_adaptedUavRT.IsCreated())
                 {
                     if (_adaptedUavRT != null) { _adaptedUavRT.Release(); Object.Destroy(_adaptedUavRT); }
                     _adaptedUavRT = CreateClearedAdaptationRT(RenderTextureFormat.RFloat, true);
                     _adaptedStateBuffer?.SetData(InitialAdaptedState);
-                    _adaptationSeeded = false;
+                    _needsInitialSnap = true;
                 }
             }
             else
@@ -395,11 +422,12 @@ namespace TSCustomLut
                     if (_adaptedCur != null) { _adaptedCur.Release(); Object.Destroy(_adaptedCur); }
                     _adaptedPrev = CreateClearedAdaptationRT(RenderTextureFormat.RHalf, false);
                     _adaptedCur = CreateClearedAdaptationRT(RenderTextureFormat.RHalf, false);
-                    _adaptationSeeded = false;
+                    RebuildFallbackExposureCmd();
+                    _needsInitialSnap = true;
                 }
             }
 
-            if (_needLocalBlur && _useBilateralGrid)
+            if (_needLocalBlur && _useBilateralGrid && ppv2Ready)
             {
                 if (_bilateralGridRT == null || !_bilateralGridRT.IsCreated())
                 {
@@ -456,6 +484,7 @@ namespace TSCustomLut
         private void AppendFragmentExposurePasses(CommandBuffer cmd, RenderTargetIdentifier source, int lumaW, int lumaH)
         {
             cmd.GetTemporaryRT(IdLumaA, lumaW, lumaH, 0, FilterMode.Bilinear, RenderTextureFormat.RHalf);
+            cmd.SetGlobalVector(IdLumaStep, new Vector4(0.33f / lumaW, 0.33f / lumaH, 0f, 0f));
             cmd.Blit(source, IdLumaA, _material, 1);
             AppendBlurPasses(cmd, lumaW, lumaH);
 
@@ -467,21 +496,30 @@ namespace TSCustomLut
             cmd.SetGlobalTexture(IdAdaptedLumaTex, _adaptedCur);
         }
 
-        internal void RenderIntoCommandBuffer(CommandBuffer cmd, RenderTargetIdentifier source, RenderTargetIdentifier destination, int width, int height)
+        internal void RenderIntoCommandBuffer(CommandBuffer cmd, RenderTargetIdentifier source, RenderTargetIdentifier destination, int width, int height, bool isPrimaryCamera)
         {
-            if (!_needHistogram)
+            // Secondary PPv2 cameras (Photo Mode, cutscenes, previews): apply Pass 0 grading using current
+            // adapted state without overwriting the main board camera's temporal adaptation buffers.
+            if (!isPrimaryCamera || !_needHistogram)
             {
+                if (_useComputeHistogram && _adaptedUavRT != null)
+                    cmd.SetGlobalTexture(IdAdaptedLumaTex, _adaptedUavRT);
+                if (_useBilateralGrid && _bilateralGridRT != null)
+                    cmd.SetGlobalTexture(IdBilateralGridTex, _bilateralGridRT);
                 cmd.Blit(source, destination, _material, 0);
                 return;
             }
 
             int lumaW = 128;
             int lumaH = width > 0 ? Mathf.Clamp(Mathf.RoundToInt(128f * height / width), 36, 128) : 72;
+            int forceSnapInt = _needsInitialSnap ? 1 : 0;
+            _needsInitialSnap = false;
 
             if (_useComputeHistogram)
             {
-                // 1. Raw unblurred log2 luminance (128 x lumaH)
+                // 1. Anti-aliased 9-tap log2 luminance (128 x lumaH)
                 cmd.GetTemporaryRT(IdLumaA, lumaW, lumaH, 0, FilterMode.Bilinear, RenderTextureFormat.RHalf);
+                cmd.SetGlobalVector(IdLumaStep, new Vector4(0.33f / lumaW, 0.33f / lumaH, 0f, 0f));
                 cmd.Blit(source, IdLumaA, _material, 1);
 
                 // 2. 64-bin Log-Luminance Histogram + Percentile Trimming + Asymmetric Adaptation
@@ -502,7 +540,7 @@ namespace TSCustomLut
                 cmd.SetComputeFloatParam(_histogramCs, IdHighPercentile, _highPct);
                 cmd.SetComputeFloatParam(_histogramCs, IdAdaptFactorBright, _adaptFactorBright);
                 cmd.SetComputeFloatParam(_histogramCs, IdAdaptFactorDark, _adaptFactorDark);
-                cmd.SetComputeIntParam(_histogramCs, IdForceSnap, _forceSnap ? 1 : 0);
+                cmd.SetComputeIntParam(_histogramCs, IdForceSnap, forceSnapInt);
                 cmd.DispatchCompute(_histogramCs, _kernelAdapt, 1, 1, 1);
 
                 // 3. Local Exposure: 3D Bilateral Grid (zero halos) or 2D Gaussian fallback
@@ -531,6 +569,7 @@ namespace TSCustomLut
             }
             else
             {
+                _material.SetInt(IdForceSnap, forceSnapInt);
                 AppendFragmentExposurePasses(cmd, source, lumaW, lumaH);
                 cmd.Blit(source, destination, _material, 0);
                 cmd.ReleaseTemporaryRT(IdLumaB);
@@ -579,7 +618,7 @@ namespace TSCustomLut
             {
                 _cachedCamera = cam;
                 _cachedPpLayer = cam != null ? cam.GetComponent<PostProcessLayer>() : null;
-                _adaptationSeeded = false;
+                _needsInitialSnap = true;
 
                 if (_cachedPpLayer != null)
                 {
@@ -626,9 +665,26 @@ namespace TSCustomLut
             }
         }
 
+        private void CheckBoardChanged()
+        {
+            Guid currentBoard = Guid.Empty;
+            if (BoardSessionManager.HasInstance && BoardSessionManager.InBoard && BoardSessionManager.CurrentBoardInfo.IsValid)
+                currentBoard = (Guid)BoardSessionManager.CurrentBoardInfo.Id.Value;
+
+            if (currentBoard != _lastBoardId)
+            {
+                _lastBoardId = currentBoard;
+                _needsInitialSnap = true;
+                _indoorDetector.Reset();
+            }
+        }
+
         public void Sync(Camera cam, LutState state, LutEntry activeLut)
         {
-            bool active = IsShaderReady && cam != null && state.Enabled && !state.BeforeHold;
+            CheckBoardChanged();
+
+            bool modOn = IsShaderReady && cam != null && state.Enabled;
+            bool active = modOn && !state.BeforeHold;
             bool ppv2Ready = active && EnsureCameraPPv2Ready(cam);
             _usingPPv2 = ppv2Ready;
 
@@ -639,11 +695,19 @@ namespace TSCustomLut
             if (_lutVolume != null)
                 _lutVolume.weight = ppv2Ready ? 1f : 0f;
 
-            if (!active)
+            if (!modOn)
             {
-                _adaptationSeeded = false;
+                // Full disable / missing camera: reset state cleanly
+                _needsInitialSnap = true;
                 _indoorDetector.Reset();
                 state.CurrentIndoorFactor = 0f;
+                DetachFallback();
+                return;
+            }
+
+            if (!active)
+            {
+                // Hold: Before -> temporarily bypass grading WITHOUT resetting adaptation or indoor smoothing
                 DetachFallback();
                 return;
             }
@@ -651,10 +715,13 @@ namespace TSCustomLut
             float indoorFactor = _indoorDetector.Update(state.IndoorDarkeningEnabled);
             state.CurrentIndoorFactor = indoorFactor;
 
+            bool prevNeedHistogram = _needHistogram;
             _needHistogram = state.AutoExposureEnabled || state.LocalExposureEnabled;
             _needLocalBlur = state.LocalExposureEnabled;
+            if (_needHistogram && !prevNeedHistogram)
+                _needsInitialSnap = true;
             if (_needHistogram)
-                EnsureAdaptationResources();
+                EnsureAdaptationResources(ppv2Ready);
 
             if (ppv2Ready)
             {
@@ -669,24 +736,17 @@ namespace TSCustomLut
                     _attachedFallbackCamera = cam;
                     _attachedFallbackCmd = desired;
                     _attachedFallbackCamera.AddCommandBuffer(FallbackEvent, desired);
-                    _adaptationSeeded = false;
+                    _needsInitialSnap = true;
                 }
             }
 
             float dt = Mathf.Clamp(Time.unscaledDeltaTime, 0.001f, 0.25f);
-            _forceSnap = !_adaptationSeeded;
             _lowPct = Mathf.Clamp(state.AutoExposureLowPct, 0f, 0.90f);
             _highPct = Mathf.Clamp(state.AutoExposureHighPct, _lowPct + 0.05f, 1f);
             _adaptFactorBright = 1f - Mathf.Exp(-dt * state.AutoExposureSpeedBright);
             _adaptFactorDark = 1f - Mathf.Exp(-dt * state.AutoExposureSpeedDark);
 
-            if (_needHistogram)
-                _adaptationSeeded = true;
-            else
-                _adaptationSeeded = false;
-
             float atmoEv = killVanilla ? ReadAtmosphereExposure() : 1f;
-            float fallbackAdapt = _forceSnap ? 1f : _adaptFactorDark;
 
             _material.SetInt(IdTonemapper, (int)state.Tonemapper);
             _material.SetFloat(IdExposure, state.Exposure);
@@ -696,7 +756,6 @@ namespace TSCustomLut
             _material.SetFloat(IdContrast, state.Contrast);
             _material.SetFloat(IdSaturation, state.Saturation);
             _material.SetFloat(IdGamma, state.Gamma);
-            _material.SetFloat(IdSplitPos, state.SplitScreen ? state.SplitPosition : -1f);
 
             _material.SetFloat(IdAutoExpEnabled, state.AutoExposureEnabled ? 1f : 0f);
             _material.SetFloat(IdAutoExpMinEv, state.AutoExposureMinEv);
@@ -709,7 +768,15 @@ namespace TSCustomLut
             _material.SetFloat(IdLocalDetail, state.LocalDetail);
             _material.SetFloat(IdIndoorDarken, state.IndoorDarkeningEnabled ? indoorFactor * state.IndoorDarkenEv : 0f);
             _material.SetFloat(IdIndoorTorchPreserve, state.IndoorTorchPreserve);
-            _material.SetFloat(IdAdaptFactor, fallbackAdapt);
+
+            // Fallback fragment Pass 3 parameters
+            _material.SetFloat(IdAdaptFactorBright, _adaptFactorBright);
+            _material.SetFloat(IdAdaptFactorDark, _adaptFactorDark);
+            if (!ppv2Ready && _needHistogram)
+            {
+                _material.SetInt(IdForceSnap, _needsInitialSnap ? 1 : 0);
+                _needsInitialSnap = false;
+            }
 
             if (activeLut != null && activeLut.Texture != null && activeLut.Size > 1)
             {

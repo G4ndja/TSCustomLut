@@ -8,17 +8,39 @@ namespace TSCustomLut
     internal sealed class LutWindow : IDisposable
     {
         private const int WindowId = 48192;
+        private const int MaxCachedSliders = 24;
+
+        // Pre-allocated GUILayoutOption arrays (zero per-frame OnGUI array allocations)
+        private static readonly GUILayoutOption[] OptH20 = { GUILayout.Height(20f) };
+        private static readonly GUILayoutOption[] OptH23 = { GUILayout.Height(23f) };
+        private static readonly GUILayoutOption[] OptH24 = { GUILayout.Height(24f) };
+        private static readonly GUILayoutOption[] OptH26 = { GUILayout.Height(26f) };
+        private static readonly GUILayoutOption[] OptLangBtn = { GUILayout.Width(36f), GUILayout.Height(22f) };
+        private static readonly GUILayoutOption[] OptCloseBtn = { GUILayout.Width(26f), GUILayout.Height(22f) };
+        private static readonly GUILayoutOption[] OptLutScroll = { GUILayout.Height(124f) };
+        private static readonly GUILayoutOption[] OptSliderLabel = { GUILayout.Width(126f) };
+        private static readonly GUILayoutOption[] OptSliderValue = { GUILayout.Width(48f) };
+        private static readonly GUILayoutOption[] OptIndoorStatus = { GUILayout.Width(64f), GUILayout.Height(24f) };
+
+        private struct CachedValueString
+        {
+            public float Value;
+            public string Text;
+            public bool Valid;
+        }
 
         private readonly LutState _state;
         private readonly LutLoader _loader;
         private readonly Action _onChanged;
         private readonly Action _onReloadLuts;
+        private readonly CachedValueString[] _sliderCache = new CachedValueString[MaxCachedSliders];
 
-        private Rect _windowRect = new Rect(40f, 50f, 385f, 640f);
+        private Rect _windowRect = new Rect(40f, 50f, 385f, 650f);
         private Vector2 _mainScroll;
         private Vector2 _lutScroll;
         private bool _stylesReady;
         private bool _isOpen;
+        private int _holdControlId;
 
         private Texture2D _texBg;
         private Texture2D _texCard;
@@ -43,7 +65,11 @@ namespace TSCustomLut
             {
                 _isOpen = value;
                 if (!_isOpen)
+                {
+                    if (_holdControlId != 0 && GUIUtility.hotControl == _holdControlId)
+                        GUIUtility.hotControl = 0;
                     _state.BeforeHold = false;
+                }
             }
         }
 
@@ -75,9 +101,7 @@ namespace TSCustomLut
 
             EnsureStyles();
 
-            // Dynamically adapt window height to expanded sections, capped to viewport height
-            float desiredHeight = 682f;
-            if (_state.SplitScreen) desiredHeight += 28f;
+            float desiredHeight = 656f;
             if (_state.AutoExposureEnabled) desiredHeight += 178f;
             if (_state.LocalExposureEnabled) desiredHeight += 82f;
             if (_state.IndoorDarkeningEnabled) desiredHeight += 58f;
@@ -93,18 +117,19 @@ namespace TSCustomLut
         private void DrawContents(int id)
         {
             bool changed = false;
+            int sliderSlot = 0;
 
             // Header bar (pinned outside scroll view so drag & close always work)
             GUILayout.BeginHorizontal();
             GUILayout.Label("TSCustomLut", _headerStyle);
             GUILayout.FlexibleSpace();
 
-            if (GUILayout.Button(_state.Language, _smallBtnStyle, GUILayout.Width(36f), GUILayout.Height(22f)))
+            if (GUILayout.Button(_state.Language, _smallBtnStyle, OptLangBtn))
             {
                 _state.Language = IsRu ? "EN" : "RU";
                 changed = true;
             }
-            if (GUILayout.Button("×", _smallBtnStyle, GUILayout.Width(26f), GUILayout.Height(22f)))
+            if (GUILayout.Button("×", _smallBtnStyle, OptCloseBtn))
             {
                 IsOpen = false;
             }
@@ -114,39 +139,19 @@ namespace TSCustomLut
 
             _mainScroll = GUILayout.BeginScrollView(_mainScroll);
 
-            // Master toggle + Before/After + Split-Screen
+            // Master toggle + Hold: Before (clean single row, hotControl-isolated)
             GUILayout.BeginVertical(_cardStyle);
+            GUILayout.BeginHorizontal();
             if (GUILayout.Button(
                 _state.Enabled ? T("Effect: ON", "Эффект: ВКЛ") : T("Effect: OFF", "Эффект: ВЫКЛ"),
-                _state.Enabled ? _btnSelectedStyle : _btnStyle, GUILayout.Height(26f)))
+                _state.Enabled ? _btnSelectedStyle : _btnStyle, OptH26))
             {
                 _state.Enabled = !_state.Enabled;
                 changed = true;
             }
 
-            GUILayout.Space(4f);
-            GUILayout.BeginHorizontal();
-            GUILayout.Button(T("Hold: Before", "Удерж.: До"), _btnStyle, GUILayout.Height(24f));
-            Rect holdRect = GUILayoutUtility.GetLastRect();
-            bool holding = Event.current.type != EventType.Layout &&
-                           Input.GetMouseButton(0) &&
-                           holdRect.Contains(Event.current.mousePosition);
-            if (Event.current.type == EventType.Repaint)
-                _state.BeforeHold = holding;
-
-            if (GUILayout.Button(
-                _state.SplitScreen ? T("Split-Screen: ON", "Сравнение: ВКЛ") : T("Split-Screen: OFF", "Сравнение: ВЫКЛ"),
-                _state.SplitScreen ? _btnSelectedStyle : _btnStyle, GUILayout.Height(24f)))
-            {
-                _state.SplitScreen = !_state.SplitScreen;
-                changed = true;
-            }
+            DrawHoldBeforeButton();
             GUILayout.EndHorizontal();
-
-            if (_state.SplitScreen)
-            {
-                changed |= DrawSlider(T("Split Line", "Линия раздела"), ref _state.SplitPosition, 0.05f, 0.95f, "P0");
-            }
             GUILayout.EndVertical();
 
             GUILayout.Space(6f);
@@ -169,19 +174,19 @@ namespace TSCustomLut
 
             GUILayout.Space(6f);
 
-            // Auto & Local Exposure section
+            // Auto Exposure, Local Exposure & Indoor Darkening section
             GUILayout.BeginVertical(_cardStyle);
             GUILayout.BeginHorizontal();
             if (GUILayout.Button(
                 _state.AutoExposureEnabled ? T("Auto Exposure: ON", "Автоэкспозиция: ВКЛ") : T("Auto Exposure: OFF", "Автоэкспозиция: ВЫКЛ"),
-                _state.AutoExposureEnabled ? _btnSelectedStyle : _btnStyle, GUILayout.Height(24f)))
+                _state.AutoExposureEnabled ? _btnSelectedStyle : _btnStyle, OptH24))
             {
                 _state.AutoExposureEnabled = !_state.AutoExposureEnabled;
                 changed = true;
             }
             if (GUILayout.Button(
                 _state.LocalExposureEnabled ? T("Local Exposure: ON", "Лок. экспозиция: ВКЛ") : T("Local Exposure: OFF", "Лок. экспозиция: ВЫКЛ"),
-                _state.LocalExposureEnabled ? _btnSelectedStyle : _btnStyle, GUILayout.Height(24f)))
+                _state.LocalExposureEnabled ? _btnSelectedStyle : _btnStyle, OptH24))
             {
                 _state.LocalExposureEnabled = !_state.LocalExposureEnabled;
                 changed = true;
@@ -191,37 +196,37 @@ namespace TSCustomLut
             if (_state.AutoExposureEnabled)
             {
                 GUILayout.Space(3f);
-                changed |= DrawSlider(T("Speed Bright", "Скор. на свет"), ref _state.AutoExposureSpeedBright, 0.3f, 8f, "0.0");
-                changed |= DrawSlider(T("Speed Dark", "Скор. в тень"), ref _state.AutoExposureSpeedDark, 0.2f, 6f, "0.0");
-                if (DrawSlider(T("Hist Low %", "Нижн. отсечка"), ref _state.AutoExposureLowPct, 0f, 0.85f, "P0"))
+                changed |= DrawSlider(sliderSlot++, T("Speed Bright", "Скор. на свет"), ref _state.AutoExposureSpeedBright, 0.3f, 8f, "0.0");
+                changed |= DrawSlider(sliderSlot++, T("Speed Dark", "Скор. в тень"), ref _state.AutoExposureSpeedDark, 0.2f, 6f, "0.0");
+                if (DrawSlider(sliderSlot++, T("Hist Low %", "Нижн. отсечка"), ref _state.AutoExposureLowPct, 0f, 0.85f, "P0"))
                 {
                     if (_state.AutoExposureHighPct < _state.AutoExposureLowPct + 0.05f)
                         _state.AutoExposureHighPct = Mathf.Min(1f, _state.AutoExposureLowPct + 0.05f);
                     changed = true;
                 }
-                if (DrawSlider(T("Hist High %", "Верхн. отсечка"), ref _state.AutoExposureHighPct, 0.15f, 1f, "P0"))
+                if (DrawSlider(sliderSlot++, T("Hist High %", "Верхн. отсечка"), ref _state.AutoExposureHighPct, 0.15f, 1f, "P0"))
                 {
                     if (_state.AutoExposureLowPct > _state.AutoExposureHighPct - 0.05f)
                         _state.AutoExposureLowPct = Mathf.Max(0f, _state.AutoExposureHighPct - 0.05f);
                     changed = true;
                 }
-                changed |= DrawSlider(T("Auto Bias (EV)", "Смещение авто"), ref _state.AutoExposureBias, -1.5f, 1.5f, "+0.0;-0.0;0.0");
-                changed |= DrawSlider(T("Min EV", "Мин. EV"), ref _state.AutoExposureMinEv, -3f, 0f, "+0.0;-0.0;0.0");
-                changed |= DrawSlider(T("Max EV", "Макс. EV"), ref _state.AutoExposureMaxEv, 0f, 2f, "+0.0;-0.0;0.0");
+                changed |= DrawSlider(sliderSlot++, T("Auto Bias (EV)", "Смещение авто"), ref _state.AutoExposureBias, -1.5f, 1.5f, "+0.0;-0.0;0.0");
+                changed |= DrawSlider(sliderSlot++, T("Min EV", "Мин. EV"), ref _state.AutoExposureMinEv, -3f, 0f, "+0.0;-0.0;0.0");
+                changed |= DrawSlider(sliderSlot++, T("Max EV", "Макс. EV"), ref _state.AutoExposureMaxEv, 0f, 2f, "+0.0;-0.0;0.0");
             }
             if (_state.LocalExposureEnabled)
             {
                 GUILayout.Space(3f);
-                changed |= DrawSlider(T("Shadow Lift", "Подъём теней"), ref _state.LocalShadowLift, 0f, 1f, "P0");
-                changed |= DrawSlider(T("Highlight Comp.", "Сжатие светов"), ref _state.LocalHighlightCompress, 0f, 1f, "P0");
-                changed |= DrawSlider(T("Detail Clarity", "Чёткость деталей"), ref _state.LocalDetail, 0.5f, 1.5f, "0.00");
+                changed |= DrawSlider(sliderSlot++, T("Shadow Lift", "Подъём теней"), ref _state.LocalShadowLift, 0f, 1f, "P0");
+                changed |= DrawSlider(sliderSlot++, T("Highlight Comp.", "Сжатие светов"), ref _state.LocalHighlightCompress, 0f, 1f, "P0");
+                changed |= DrawSlider(sliderSlot++, T("Detail Clarity", "Чёткость деталей"), ref _state.LocalDetail, 0.5f, 1.5f, "0.00");
             }
 
             GUILayout.Space(4f);
             GUILayout.BeginHorizontal();
             if (GUILayout.Button(
                 _state.IndoorDarkeningEnabled ? T("Indoor Darkening: ON", "Затемнение комнат: ВКЛ") : T("Indoor Darkening: OFF", "Затемнение комнат: ВЫКЛ"),
-                _state.IndoorDarkeningEnabled ? _btnSelectedStyle : _btnStyle, GUILayout.Height(24f)))
+                _state.IndoorDarkeningEnabled ? _btnSelectedStyle : _btnStyle, OptH24))
             {
                 _state.IndoorDarkeningEnabled = !_state.IndoorDarkeningEnabled;
                 changed = true;
@@ -231,15 +236,15 @@ namespace TSCustomLut
                 string status = _state.CurrentIndoorFactor >= 0.65f
                     ? T("Indoors", "Внутри")
                     : (_state.CurrentIndoorFactor >= 0.15f ? T("Partial", "Навес") : T("Outdoors", "Улица"));
-                GUILayout.Label(status, _valueStyle, GUILayout.Width(64f), GUILayout.Height(24f));
+                GUILayout.Label(status, _valueStyle, OptIndoorStatus);
             }
             GUILayout.EndHorizontal();
 
             if (_state.IndoorDarkeningEnabled)
             {
                 GUILayout.Space(3f);
-                changed |= DrawSlider(T("Indoor Darken", "Затемнение (EV)"), ref _state.IndoorDarkenEv, 0f, 2f, "0.00");
-                changed |= DrawSlider(T("Torch Preserve", "Сохранение огней"), ref _state.IndoorTorchPreserve, 0f, 1f, "P0");
+                changed |= DrawSlider(sliderSlot++, T("Indoor Darken", "Затемнение (EV)"), ref _state.IndoorDarkenEv, 0f, 2f, "0.00");
+                changed |= DrawSlider(sliderSlot++, T("Torch Preserve", "Сохранение огней"), ref _state.IndoorTorchPreserve, 0f, 1f, "P0");
             }
             GUILayout.EndVertical();
 
@@ -248,27 +253,27 @@ namespace TSCustomLut
             // LUT list section
             GUILayout.BeginVertical(_cardStyle);
             GUILayout.BeginHorizontal();
-            GUILayout.Label(T("3D LUT (.cube / .png)", "3D LUT (.cube / .png)"), _labelStyle, GUILayout.Height(20f));
+            GUILayout.Label(T("3D LUT (.cube / .png)", "3D LUT (.cube / .png)"), _labelStyle, OptH20);
             GUILayout.FlexibleSpace();
-            if (GUILayout.Button(T("Reload", "Обновить"), _smallBtnStyle, GUILayout.Height(20f)))
+            if (GUILayout.Button(T("Reload", "Обновить"), _smallBtnStyle, OptH20))
             {
                 _onReloadLuts?.Invoke();
             }
-            if (GUILayout.Button(T("Folder", "Папка"), _smallBtnStyle, GUILayout.Height(20f)))
+            if (GUILayout.Button(T("Folder", "Папка"), _smallBtnStyle, OptH20))
             {
                 try { Process.Start("explorer.exe", $"\"{_loader.LutDirectory}\""); } catch { }
             }
             GUILayout.EndHorizontal();
 
             GUILayout.Space(4f);
-            _lutScroll = GUILayout.BeginScrollView(_lutScroll, GUILayout.Height(124f));
+            _lutScroll = GUILayout.BeginScrollView(_lutScroll, OptLutScroll);
             var entries = _loader.Entries;
             for (int i = 0; i < entries.Count; i++)
             {
                 var entry = entries[i];
                 bool selected = string.Equals(_state.SelectedLutName, entry.Name, StringComparison.OrdinalIgnoreCase);
                 string label = entry.Size > 0 ? entry.DisplayLabel : T("None (No LUT)", "Нет (без LUT)");
-                if (GUILayout.Button(label, selected ? _btnSelectedStyle : _btnStyle, GUILayout.Height(23f)))
+                if (GUILayout.Button(label, selected ? _btnSelectedStyle : _btnStyle, OptH23))
                 {
                     _state.SelectedLutName = entry.Name;
                     changed = true;
@@ -277,7 +282,7 @@ namespace TSCustomLut
             GUILayout.EndScrollView();
 
             GUILayout.Space(4f);
-            changed |= DrawSlider(T("LUT Intensity", "Сила LUT"), ref _state.LutIntensity, 0f, 1f, "P0");
+            changed |= DrawSlider(sliderSlot++, T("LUT Intensity", "Сила LUT"), ref _state.LutIntensity, 0f, 1f, "P0");
             GUILayout.EndVertical();
 
             GUILayout.Space(6f);
@@ -287,19 +292,19 @@ namespace TSCustomLut
             GUILayout.BeginHorizontal();
             GUILayout.Label(T("Color Grading", "Цветокоррекция"), _labelStyle);
             GUILayout.FlexibleSpace();
-            if (GUILayout.Button(T("Reset", "Сброс"), _smallBtnStyle, GUILayout.Height(20f)))
+            if (GUILayout.Button(T("Reset", "Сброс"), _smallBtnStyle, OptH20))
             {
                 _state.ResetGrading();
                 changed = true;
             }
             GUILayout.EndHorizontal();
 
-            changed |= DrawSlider(T("Exposure (EV)", "Экспозиция (EV)"), ref _state.Exposure, -2.5f, 2.5f, "+0.00;-0.00;0.00");
-            changed |= DrawSlider(T("Temperature", "Температура"), ref _state.Temperature, -1f, 1f, "+0.00;-0.00;0.00");
-            changed |= DrawSlider(T("Tint", "Оттенок"), ref _state.Tint, -1f, 1f, "+0.00;-0.00;0.00");
-            changed |= DrawSlider(T("Contrast", "Контраст"), ref _state.Contrast, 0.5f, 1.8f, "0.00");
-            changed |= DrawSlider(T("Saturation", "Насыщенность"), ref _state.Saturation, 0f, 2f, "0.00");
-            changed |= DrawSlider(T("Gamma", "Гамма"), ref _state.Gamma, 0.5f, 1.8f, "0.00");
+            changed |= DrawSlider(sliderSlot++, T("Exposure (EV)", "Экспозиция (EV)"), ref _state.Exposure, -2.5f, 2.5f, "+0.00;-0.00;0.00");
+            changed |= DrawSlider(sliderSlot++, T("Temperature", "Температура"), ref _state.Temperature, -1f, 1f, "+0.00;-0.00;0.00");
+            changed |= DrawSlider(sliderSlot++, T("Tint", "Оттенок"), ref _state.Tint, -1f, 1f, "+0.00;-0.00;0.00");
+            changed |= DrawSlider(sliderSlot++, T("Contrast", "Контраст"), ref _state.Contrast, 0.5f, 1.8f, "0.00");
+            changed |= DrawSlider(sliderSlot++, T("Saturation", "Насыщенность"), ref _state.Saturation, 0f, 2f, "0.00");
+            changed |= DrawSlider(sliderSlot++, T("Gamma", "Гамма"), ref _state.Gamma, 0.5f, 1.8f, "0.00");
             GUILayout.EndVertical();
 
             GUILayout.EndScrollView();
@@ -310,10 +315,51 @@ namespace TSCustomLut
             GUI.DragWindow(new Rect(0f, 0f, _windowRect.width, 28f));
         }
 
+        private void DrawHoldBeforeButton()
+        {
+            int controlId = GUIUtility.GetControlID(FocusType.Passive);
+            _holdControlId = controlId;
+            Rect rect = GUILayoutUtility.GetRect(GUIContent.none, _btnStyle, OptH26);
+            Event ev = Event.current;
+
+            switch (ev.type)
+            {
+                case EventType.MouseDown:
+                    if (ev.button == 0 && GUIUtility.hotControl == 0 && rect.Contains(ev.mousePosition))
+                    {
+                        GUIUtility.hotControl = controlId;
+                        _state.BeforeHold = true;
+                        ev.Use();
+                    }
+                    break;
+
+                case EventType.MouseUp:
+                    if (GUIUtility.hotControl == controlId)
+                    {
+                        GUIUtility.hotControl = 0;
+                        _state.BeforeHold = false;
+                        ev.Use();
+                    }
+                    break;
+
+                case EventType.Repaint:
+                    if (GUIUtility.hotControl == controlId && !Input.GetMouseButton(0))
+                    {
+                        GUIUtility.hotControl = 0;
+                        _state.BeforeHold = false;
+                    }
+                    bool activeHold = GUIUtility.hotControl == controlId;
+                    _state.BeforeHold = activeHold;
+                    GUIStyle style = activeHold ? _btnSelectedStyle : _btnStyle;
+                    style.Draw(rect, T("Hold: Before", "Удерж.: До"), rect.Contains(ev.mousePosition), activeHold, false, false);
+                    break;
+            }
+        }
+
         private bool DrawTonemapButton(string label, TonemapperMode mode)
         {
             bool selected = _state.Tonemapper == mode;
-            if (GUILayout.Button(label, selected ? _btnSelectedStyle : _btnStyle, GUILayout.Height(24f)))
+            if (GUILayout.Button(label, selected ? _btnSelectedStyle : _btnStyle, OptH24))
             {
                 _state.Tonemapper = mode;
                 return true;
@@ -321,12 +367,13 @@ namespace TSCustomLut
             return false;
         }
 
-        private bool DrawSlider(string label, ref float value, float min, float max, string fmt)
+        private bool DrawSlider(int slot, string label, ref float value, float min, float max, string fmt)
         {
             GUILayout.BeginHorizontal();
-            GUILayout.Label(label, _labelStyle, GUILayout.Width(126f));
+            GUILayout.Label(label, _labelStyle, OptSliderLabel);
             float next = GUILayout.HorizontalSlider(value, min, max);
-            GUILayout.Label(next.ToString(fmt), _valueStyle, GUILayout.Width(48f));
+            string formatted = FormatCached(slot, next, fmt);
+            GUILayout.Label(formatted, _valueStyle, OptSliderValue);
             GUILayout.EndHorizontal();
             if (!Mathf.Approximately(next, value))
             {
@@ -334,6 +381,20 @@ namespace TSCustomLut
                 return true;
             }
             return false;
+        }
+
+        private string FormatCached(int slot, float val, string fmt)
+        {
+            if (slot < 0 || slot >= _sliderCache.Length)
+                return val.ToString(fmt);
+            ref CachedValueString entry = ref _sliderCache[slot];
+            if (!entry.Valid || !Mathf.Approximately(entry.Value, val))
+            {
+                entry.Value = val;
+                entry.Text = val.ToString(fmt);
+                entry.Valid = true;
+            }
+            return entry.Text;
         }
 
         private void EnsureStyles()

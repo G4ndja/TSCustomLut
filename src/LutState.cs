@@ -42,10 +42,7 @@ namespace TSCustomLut
         public float IndoorTorchPreserve = 0.75f;
         public float CurrentIndoorFactor = 0.0f;
 
-        public bool SplitScreen = false;
-        public float SplitPosition = 0.5f;
         public bool BeforeHold = false;
-
         public string Language = "EN";
 
         public void ResetGrading()

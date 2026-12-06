@@ -46,7 +46,7 @@ namespace TSCustomLut
                 if (!File.Exists(readme))
                 {
                     File.WriteAllText(readme,
-                        "Drop custom 3D LUT files (.cube, 17/32/33/64) or 2D LUT strip PNGs (e.g. 256x16, 1024x32) here.\r\n" +
+                        "Drop custom 3D LUT files (.cube, 17/32/33/64) or 2D LUT PNGs (256x16, 1024x32, 64x64, 512x512) here.\r\n" +
                         "Then press 'Reload' in the TSCustomLut menu (F4).\r\n");
                 }
             }
@@ -59,7 +59,7 @@ namespace TSCustomLut
         public void Reload()
         {
             ClearTextures();
-            _entries.Add(new LutEntry { Name = "None", IsBuiltIn = true, Size = 0, Texture = null });
+            _entries.Add(new LutEntry { Name = "None", DisplayLabel = "None", IsBuiltIn = true, Size = 0, Texture = null });
 
             AddBuiltIn("[Built-in] Dark Fantasy", BuildProceduralLut(16, (r, g, b) =>
             {
@@ -115,24 +115,31 @@ namespace TSCustomLut
             files.AddRange(Directory.GetFiles(_lutDir, "*.png", SearchOption.TopDirectoryOnly));
             files.Sort(StringComparer.OrdinalIgnoreCase);
 
+            var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < _entries.Count; i++)
+                usedNames.Add(_entries[i].Name);
+
             foreach (string file in files)
             {
                 try
                 {
                     string ext = Path.GetExtension(file).ToLowerInvariant();
-                    string name = Path.GetFileNameWithoutExtension(file);
+                    string baseName = Path.GetFileNameWithoutExtension(file);
+                    string uniqueName = usedNames.Contains(baseName) ? $"{baseName} ({ext})" : baseName;
+
                     Vector3 domMin = Vector3.zero;
                     Vector3 domMax = Vector3.one;
                     Texture3D tex = ext == ".cube"
                         ? LoadCube(file, _log, out int size, out domMin, out domMax)
-                        : LoadPngStrip(file, out size);
+                        : LoadPngLut(file, out size);
 
                     if (tex != null && size > 1)
                     {
+                        usedNames.Add(uniqueName);
                         _entries.Add(new LutEntry
                         {
-                            Name = name,
-                            DisplayLabel = $"{name}  ({size}³)",
+                            Name = uniqueName,
+                            DisplayLabel = $"{uniqueName}  ({size}³)",
                             FilePath = file,
                             IsBuiltIn = false,
                             Size = size,
@@ -140,7 +147,7 @@ namespace TSCustomLut
                             DomainMax = domMax,
                             Texture = tex
                         });
-                        _log?.LogInfo($"Loaded LUT '{name}' ({size}x{size}x{size}) from {Path.GetFileName(file)}");
+                        _log?.LogInfo($"Loaded LUT '{uniqueName}' ({size}x{size}x{size}) from {Path.GetFileName(file)}");
                     }
                 }
                 catch (Exception ex)
@@ -185,9 +192,7 @@ namespace TSCustomLut
                 {
                     float gf = g * inv;
                     for (int r = 0; r < size; r++)
-                    {
                         colors[idx++] = fn(r * inv, gf, bf);
-                    }
                 }
             }
 
@@ -209,9 +214,13 @@ namespace TSCustomLut
             int shaper1DSize = 0;
             domainMin = Vector3.zero;
             domainMax = Vector3.one;
+            Vector3 shaperMin = Vector3.zero;
+            Vector3 shaperMax = Vector3.one;
+            bool hasShaperRange = false;
+            Color[] shaper1D = null;
             Color[] colors = null;
-            int skipped1D = 0;
-            int idx = 0;
+            int idx1D = 0;
+            int idx3D = 0;
 
             using (var sr = new StreamReader(path))
             {
@@ -226,8 +235,8 @@ namespace TSCustomLut
                     if (line.StartsWith("LUT_1D_SIZE", StringComparison.OrdinalIgnoreCase))
                     {
                         var parts = line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
-                        if (parts.Length >= 2)
-                            int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out shaper1DSize);
+                        if (parts.Length >= 2 && int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out shaper1DSize) && shaper1DSize >= 2 && shaper1DSize <= 65536)
+                            shaper1D = new Color[shaper1DSize];
                         continue;
                     }
 
@@ -242,36 +251,58 @@ namespace TSCustomLut
                     if (line.StartsWith("DOMAIN_MIN", StringComparison.OrdinalIgnoreCase))
                     {
                         var p = line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
-                        if (p.Length >= 4)
-                            domainMin = new Vector3(ParseF(p[1]), ParseF(p[2]), ParseF(p[3]));
+                        if (p.Length >= 4 && TryParseF(p[1], out float x) && TryParseF(p[2], out float y) && TryParseF(p[3], out float z))
+                            domainMin = new Vector3(x, y, z);
                         continue;
                     }
 
                     if (line.StartsWith("DOMAIN_MAX", StringComparison.OrdinalIgnoreCase))
                     {
                         var p = line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
-                        if (p.Length >= 4)
-                            domainMax = new Vector3(ParseF(p[1]), ParseF(p[2]), ParseF(p[3]));
+                        if (p.Length >= 4 && TryParseF(p[1], out float x) && TryParseF(p[2], out float y) && TryParseF(p[3], out float z))
+                            domainMax = new Vector3(x, y, z);
                         continue;
                     }
 
-                    if (char.IsLetter(line[0])) continue; // TITLE, LUT_1D_INPUT_RANGE, etc.
-
-                    var tokens = line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
-                    if (tokens.Length < 3) continue;
-
-                    // If a hybrid 1D+3D .cube has a leading 1D shaper table, skip those entries cleanly
-                    if (shaper1DSize > 0 && skipped1D < shaper1DSize)
+                    if (line.StartsWith("LUT_3D_INPUT_RANGE", StringComparison.OrdinalIgnoreCase))
                     {
-                        skipped1D++;
+                        var p = line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+                        if (p.Length >= 3 && TryParseF(p[1], out float lo) && TryParseF(p[2], out float hi))
+                        {
+                            domainMin = new Vector3(lo, lo, lo);
+                            domainMax = new Vector3(hi, hi, hi);
+                        }
                         continue;
                     }
 
-                    if (colors == null || idx >= colors.Length) continue;
+                    if (line.StartsWith("LUT_1D_INPUT_RANGE", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var p = line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+                        if (p.Length >= 3 && TryParseF(p[1], out float lo) && TryParseF(p[2], out float hi))
+                        {
+                            shaperMin = new Vector3(lo, lo, lo);
+                            shaperMax = new Vector3(hi, hi, hi);
+                            hasShaperRange = true;
+                        }
+                        continue;
+                    }
 
-                    // Per Adobe Cube LUT 1.0 spec, entries are output RGB values directly;
-                    // DOMAIN_MIN / DOMAIN_MAX define the INPUT coordinate range (applied in shader).
-                    colors[idx++] = new Color(ParseF(tokens[0]), ParseF(tokens[1]), ParseF(tokens[2]), 1f);
+                    // Strict numeric parsing: ignore metadata/non-numeric lines without corrupting the 3D table
+                    var tokens = line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+                    if (tokens.Length < 3 ||
+                        !TryParseF(tokens[0], out float r) ||
+                        !TryParseF(tokens[1], out float g) ||
+                        !TryParseF(tokens[2], out float b))
+                        continue;
+
+                    if (shaper1D != null && idx1D < shaper1D.Length)
+                    {
+                        shaper1D[idx1D++] = new Color(r, g, b, 1f);
+                        continue;
+                    }
+
+                    if (colors == null || idx3D >= colors.Length) continue;
+                    colors[idx3D++] = new Color(r, g, b, 1f);
                 }
             }
 
@@ -282,10 +313,25 @@ namespace TSCustomLut
                 throw new InvalidDataException("Missing or invalid LUT_3D_SIZE header.");
             }
 
-            if (idx < colors.Length)
-                throw new InvalidDataException($"Incomplete .cube LUT (size={size}, read={idx}/{colors.Length}).");
-            if (skipped1D > 0)
-                log?.LogInfo($"Skipped leading {skipped1D}-entry 1D shaper table in '{Path.GetFileName(path)}'.");
+            if (idx3D < colors.Length)
+                throw new InvalidDataException($"Incomplete .cube LUT (size={size}, read={idx3D}/{colors.Length}).");
+
+            // If hybrid 1D+3D .cube includes a 1D shaper table, bake lut3D(shaper1D(x)) on CPU at load time
+            if (shaper1D != null && idx1D == shaper1D.Length)
+            {
+                colors = BakeShaperInto3DLut(shaper1D, colors, size, domainMin, domainMax);
+                if (hasShaperRange)
+                {
+                    domainMin = shaperMin;
+                    domainMax = shaperMax;
+                }
+                else
+                {
+                    domainMin = Vector3.zero;
+                    domainMax = Vector3.one;
+                }
+                log?.LogInfo($"Baked {idx1D}-entry 1D shaper into {size}³ 3D LUT '{Path.GetFileName(path)}'.");
+            }
 
             var tex = new Texture3D(size, size, size, TextureFormat.RGBAHalf, false)
             {
@@ -299,7 +345,73 @@ namespace TSCustomLut
             return tex;
         }
 
-        private static Texture3D LoadPngStrip(string path, out int size)
+        private static Color[] BakeShaperInto3DLut(Color[] shaper1D, Color[] lut3D, int size, Vector3 domMin3D, Vector3 domMax3D)
+        {
+            var baked = new Color[size * size * size];
+            float inv = 1f / (size - 1);
+            int idx = 0;
+
+            for (int b = 0; b < size; b++)
+            {
+                float sb = SampleShaperChannel(shaper1D, b * inv, 2);
+                float nb = Mathf.Clamp01(Mathf.InverseLerp(domMin3D.z, domMax3D.z, sb));
+                for (int g = 0; g < size; g++)
+                {
+                    float sg = SampleShaperChannel(shaper1D, g * inv, 1);
+                    float ng = Mathf.Clamp01(Mathf.InverseLerp(domMin3D.y, domMax3D.y, sg));
+                    for (int r = 0; r < size; r++)
+                    {
+                        float sr = SampleShaperChannel(shaper1D, r * inv, 0);
+                        float nr = Mathf.Clamp01(Mathf.InverseLerp(domMin3D.x, domMax3D.x, sr));
+                        baked[idx++] = Sample3DTrilinear(lut3D, size, nr, ng, nb);
+                    }
+                }
+            }
+            return baked;
+        }
+
+        private static float SampleShaperChannel(Color[] shaper, float t, int ch)
+        {
+            float pos = Mathf.Clamp01(t) * (shaper.Length - 1);
+            int i0 = Mathf.Min(shaper.Length - 1, (int)pos);
+            int i1 = Mathf.Min(shaper.Length - 1, i0 + 1);
+            float f = pos - i0;
+            float v0 = ch == 0 ? shaper[i0].r : (ch == 1 ? shaper[i0].g : shaper[i0].b);
+            float v1 = ch == 0 ? shaper[i1].r : (ch == 1 ? shaper[i1].g : shaper[i1].b);
+            return Mathf.Lerp(v0, v1, f);
+        }
+
+        private static Color Sample3DTrilinear(Color[] lut, int size, float r, float g, float b)
+        {
+            float rx = Mathf.Clamp01(r) * (size - 1);
+            float gy = Mathf.Clamp01(g) * (size - 1);
+            float bz = Mathf.Clamp01(b) * (size - 1);
+
+            int x0 = (int)rx, y0 = (int)gy, z0 = (int)bz;
+            int x1 = Mathf.Min(size - 1, x0 + 1);
+            int y1 = Mathf.Min(size - 1, y0 + 1);
+            int z1 = Mathf.Min(size - 1, z0 + 1);
+            float fx = rx - x0, fy = gy - y0, fz = bz - z0;
+
+            Color c000 = lut[(z0 * size + y0) * size + x0];
+            Color c100 = lut[(z0 * size + y0) * size + x1];
+            Color c010 = lut[(z0 * size + y1) * size + x0];
+            Color c110 = lut[(z0 * size + y1) * size + x1];
+            Color c001 = lut[(z1 * size + y0) * size + x0];
+            Color c101 = lut[(z1 * size + y0) * size + x1];
+            Color c011 = lut[(z1 * size + y1) * size + x0];
+            Color c111 = lut[(z1 * size + y1) * size + x1];
+
+            Color c00 = Color.Lerp(c000, c100, fx);
+            Color c10 = Color.Lerp(c010, c110, fx);
+            Color c01 = Color.Lerp(c001, c101, fx);
+            Color c11 = Color.Lerp(c011, c111, fx);
+            Color c0 = Color.Lerp(c00, c10, fy);
+            Color c1 = Color.Lerp(c01, c11, fy);
+            return Color.Lerp(c0, c1, fz);
+        }
+
+        private static Texture3D LoadPngLut(string path, out int size)
         {
             byte[] bytes = File.ReadAllBytes(path);
             var tex2d = new Texture2D(2, 2, TextureFormat.RGBA32, false, true);
@@ -315,7 +427,6 @@ namespace TSCustomLut
 
                 if (w == h * h && h >= 2 && h <= 64)
                 {
-                    // Standard horizontal 2D LUT strip (e.g. 256x16, 1024x32, 4096x64)
                     size = h;
                     dst = new Color[size * size * size];
                     for (int b = 0; b < size; b++)
@@ -333,7 +444,6 @@ namespace TSCustomLut
                 }
                 else if (h == w * w && w >= 2 && w <= 64)
                 {
-                    // Vertical 2D LUT strip (e.g. 16x256, 32x1024)
                     size = w;
                     dst = new Color[size * size * size];
                     for (int b = 0; b < size; b++)
@@ -352,15 +462,10 @@ namespace TSCustomLut
                 else if (w == h && (w == 64 || w == 512))
                 {
                     int level = w == 64 ? 4 : 8;
-                    size = level * level; // 16 or 64
+                    size = level * level;
                     dst = new Color[size * size * size];
 
-                    // Auto-detect Classic HaldCLUT (row-major blocks) vs 8x8/4x4 Tile Grid (OBS/ReShade)
-                    // At (x = w - size, yTop = level - 1): Classic HaldCLUT has (R=0, G=1, B=0) bright green,
-                    // whereas Tile Grid has (R=0, G=(level-1)/(size-1), B=(level-1)/(size-1)) dark gray.
-                    Color probe = src[((h - 1) - (level - 1)) * w + (w - size)];
-                    bool isClassicHald = probe.g > 0.45f && probe.g > probe.b + 0.15f;
-
+                    bool isClassicHald = DetectClassicHaldClut(src, w, h, level);
                     if (isClassicHald)
                     {
                         int idx = 0;
@@ -373,7 +478,6 @@ namespace TSCustomLut
                     }
                     else
                     {
-                        // Tile grid: level x level tiles of size x size slices
                         for (int b = 0; b < size; b++)
                         {
                             int tileX = (b % level) * size;
@@ -411,8 +515,42 @@ namespace TSCustomLut
             }
         }
 
-        private static float ParseF(string s) =>
-            float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out float v) ? v : 0f;
+        /// <summary>
+        /// Color-agnostic Classic HaldCLUT vs Tile Grid detector (works on monochrome, Noir, Sepia, and inverted LUTs).
+        /// In Classic HaldCLUT, row yTop = level-1 -> level wraps G from 1 back to 0 across the entire width (huge jump);
+        /// in Tile Grid (OBS/ReShade), rows level-2 -> level-1 -> level are smooth consecutive G rows inside the top tiles.
+        /// </summary>
+        private static bool DetectClassicHaldClut(Color[] src, int w, int h, int level)
+        {
+            int rowPrev = ((h - 1) - (level - 2)) * w;
+            int rowBefore = ((h - 1) - (level - 1)) * w;
+            int rowAfter = ((h - 1) - level) * w;
+
+            float insideDelta = 0f;
+            float acrossDelta = 0f;
+            int step = Mathf.Max(1, w / 32);
+
+            for (int x = 0; x < w; x += step)
+            {
+                Color cPrev = src[rowPrev + x];
+                Color cBefore = src[rowBefore + x];
+                Color cAfter = src[rowAfter + x];
+
+                insideDelta += Mathf.Abs(cBefore.r - cPrev.r) + Mathf.Abs(cBefore.g - cPrev.g) + Mathf.Abs(cBefore.b - cPrev.b);
+                acrossDelta += Mathf.Abs(cAfter.r - cBefore.r) + Mathf.Abs(cAfter.g - cBefore.g) + Mathf.Abs(cAfter.b - cBefore.b);
+            }
+
+            return acrossDelta > insideDelta * 2.5f + 0.5f;
+        }
+
+        private static bool TryParseF(string s, out float value)
+        {
+            if (float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out value) &&
+                !float.IsNaN(value) && !float.IsInfinity(value))
+                return true;
+            value = 0f;
+            return false;
+        }
 
         private void ClearTextures()
         {

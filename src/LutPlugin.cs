@@ -14,7 +14,7 @@ namespace TSCustomLut
     {
         public const string PluginGuid = "com.g4ndja.tscustomlut";
         public const string PluginName = "TSCustomLut";
-        public const string PluginVersion = "0.9.1";
+        public const string PluginVersion = "0.10.0";
 
         private const float ConfigSaveDebounceSeconds = 0.4f;
 
@@ -54,6 +54,7 @@ namespace TSCustomLut
         private LutEntry _activeLut;
 
         private bool _configDirty;
+        private bool _suppressConfigEvent;
         private float _nextConfigSaveTime;
 
         private void Awake()
@@ -65,7 +66,9 @@ namespace TSCustomLut
             Config.SaveOnConfigSet = false;
             BindConfig();
             Config.Save();
-            _state = LoadStateFromConfig();
+            _state = new LutState();
+            ApplyConfigToState();
+            Config.SettingChanged += OnConfigSettingChanged;
 
             string pluginDir = Path.GetDirectoryName(Info.Location) ?? Paths.PluginPath;
             _loader = new LutLoader(pluginDir, Logger);
@@ -108,70 +111,87 @@ namespace TSCustomLut
             _cfgIndoorTorchPreserve = Config.Bind("Exposure", "IndoorTorchPreserve", 0.75f, new ConfigDescription("How strongly bright torches/fireplaces resist indoor darkening.", new AcceptableValueRange<float>(0f, 1f)));
         }
 
-        private LutState LoadStateFromConfig()
+        private void ApplyConfigToState()
         {
             float lowPct = Mathf.Clamp(_cfgAutoExpLowPct.Value, 0f, 0.85f);
             float highPct = Mathf.Clamp(_cfgAutoExpHighPct.Value, lowPct + 0.05f, 1f);
-            return new LutState
-            {
-                Enabled = _cfgEnabled.Value,
-                Tonemapper = Enum.IsDefined(typeof(TonemapperMode), _cfgTonemapper.Value) ? _cfgTonemapper.Value : TonemapperMode.AgXBase,
-                SelectedLutName = _cfgLutName.Value ?? "None",
-                LutIntensity = Mathf.Clamp01(_cfgLutIntensity.Value),
-                Exposure = Mathf.Clamp(_cfgExposure.Value, -2.5f, 2.5f),
-                Temperature = Mathf.Clamp(_cfgTemperature.Value, -1f, 1f),
-                Tint = Mathf.Clamp(_cfgTint.Value, -1f, 1f),
-                Contrast = Mathf.Clamp(_cfgContrast.Value, 0.5f, 1.8f),
-                Saturation = Mathf.Clamp(_cfgSaturation.Value, 0f, 2f),
-                Gamma = Mathf.Clamp(_cfgGamma.Value, 0.5f, 1.8f),
-                AutoExposureEnabled = _cfgAutoExp.Value,
-                AutoExposureSpeedBright = Mathf.Clamp(_cfgAutoExpSpeedBright.Value, 0.3f, 8f),
-                AutoExposureSpeedDark = Mathf.Clamp(_cfgAutoExpSpeedDark.Value, 0.2f, 6f),
-                AutoExposureLowPct = lowPct,
-                AutoExposureHighPct = highPct,
-                AutoExposureBias = Mathf.Clamp(_cfgAutoExpBias.Value, -1.5f, 1.5f),
-                AutoExposureMinEv = Mathf.Clamp(_cfgAutoExpMinEv.Value, -3f, 0f),
-                AutoExposureMaxEv = Mathf.Clamp(_cfgAutoExpMaxEv.Value, 0f, 2f),
-                LocalExposureEnabled = _cfgLocalExp.Value,
-                LocalShadowLift = Mathf.Clamp01(_cfgLocalShadowLift.Value),
-                LocalHighlightCompress = Mathf.Clamp01(_cfgLocalHighlightCompress.Value),
-                LocalDetail = Mathf.Clamp(_cfgLocalDetail.Value, 0.5f, 1.5f),
-                IndoorDarkeningEnabled = _cfgIndoorEnabled.Value,
-                IndoorDarkenEv = Mathf.Clamp(_cfgIndoorDarkenEv.Value, 0f, 2f),
-                IndoorTorchPreserve = Mathf.Clamp01(_cfgIndoorTorchPreserve.Value),
-                Language = string.Equals(_cfgLanguage.Value, "RU", StringComparison.OrdinalIgnoreCase) ? "RU" : "EN"
-            };
+
+            _state.Enabled = _cfgEnabled.Value;
+            _state.Tonemapper = Enum.IsDefined(typeof(TonemapperMode), _cfgTonemapper.Value) ? _cfgTonemapper.Value : TonemapperMode.AgXBase;
+            _state.SelectedLutName = _cfgLutName.Value ?? "None";
+            _state.LutIntensity = Mathf.Clamp01(_cfgLutIntensity.Value);
+            _state.Exposure = Mathf.Clamp(_cfgExposure.Value, -2.5f, 2.5f);
+            _state.Temperature = Mathf.Clamp(_cfgTemperature.Value, -1f, 1f);
+            _state.Tint = Mathf.Clamp(_cfgTint.Value, -1f, 1f);
+            _state.Contrast = Mathf.Clamp(_cfgContrast.Value, 0.5f, 1.8f);
+            _state.Saturation = Mathf.Clamp(_cfgSaturation.Value, 0f, 2f);
+            _state.Gamma = Mathf.Clamp(_cfgGamma.Value, 0.5f, 1.8f);
+            _state.AutoExposureEnabled = _cfgAutoExp.Value;
+            _state.AutoExposureSpeedBright = Mathf.Clamp(_cfgAutoExpSpeedBright.Value, 0.3f, 8f);
+            _state.AutoExposureSpeedDark = Mathf.Clamp(_cfgAutoExpSpeedDark.Value, 0.2f, 6f);
+            _state.AutoExposureLowPct = lowPct;
+            _state.AutoExposureHighPct = highPct;
+            _state.AutoExposureBias = Mathf.Clamp(_cfgAutoExpBias.Value, -1.5f, 1.5f);
+            _state.AutoExposureMinEv = Mathf.Clamp(_cfgAutoExpMinEv.Value, -3f, 0f);
+            _state.AutoExposureMaxEv = Mathf.Clamp(_cfgAutoExpMaxEv.Value, 0f, 2f);
+            _state.LocalExposureEnabled = _cfgLocalExp.Value;
+            _state.LocalShadowLift = Mathf.Clamp01(_cfgLocalShadowLift.Value);
+            _state.LocalHighlightCompress = Mathf.Clamp01(_cfgLocalHighlightCompress.Value);
+            _state.LocalDetail = Mathf.Clamp(_cfgLocalDetail.Value, 0.5f, 1.5f);
+            _state.IndoorDarkeningEnabled = _cfgIndoorEnabled.Value;
+            _state.IndoorDarkenEv = Mathf.Clamp(_cfgIndoorDarkenEv.Value, 0f, 2f);
+            _state.IndoorTorchPreserve = Mathf.Clamp01(_cfgIndoorTorchPreserve.Value);
+            _state.Language = string.Equals(_cfgLanguage.Value, "RU", StringComparison.OrdinalIgnoreCase) ? "RU" : "EN";
+
+            if (_loader != null)
+                _activeLut = _loader.FindByName(_state.SelectedLutName);
+        }
+
+        private void OnConfigSettingChanged(object sender, SettingChangedEventArgs e)
+        {
+            if (_suppressConfigEvent) return;
+            ApplyConfigToState();
+            _configDirty = true;
+            _nextConfigSaveTime = Time.unscaledTime + ConfigSaveDebounceSeconds;
         }
 
         private void SaveStateToConfig()
         {
             _activeLut = _loader.FindByName(_state.SelectedLutName);
-            _cfgEnabled.Value = _state.Enabled;
-            _cfgTonemapper.Value = _state.Tonemapper;
-            _cfgLutName.Value = _state.SelectedLutName;
-            _cfgLutIntensity.Value = _state.LutIntensity;
-            _cfgExposure.Value = _state.Exposure;
-            _cfgTemperature.Value = _state.Temperature;
-            _cfgTint.Value = _state.Tint;
-            _cfgContrast.Value = _state.Contrast;
-            _cfgSaturation.Value = _state.Saturation;
-            _cfgGamma.Value = _state.Gamma;
-            _cfgAutoExp.Value = _state.AutoExposureEnabled;
-            _cfgAutoExpSpeedBright.Value = _state.AutoExposureSpeedBright;
-            _cfgAutoExpSpeedDark.Value = _state.AutoExposureSpeedDark;
-            _cfgAutoExpLowPct.Value = _state.AutoExposureLowPct;
-            _cfgAutoExpHighPct.Value = _state.AutoExposureHighPct;
-            _cfgAutoExpBias.Value = _state.AutoExposureBias;
-            _cfgAutoExpMinEv.Value = _state.AutoExposureMinEv;
-            _cfgAutoExpMaxEv.Value = _state.AutoExposureMaxEv;
-            _cfgLocalExp.Value = _state.LocalExposureEnabled;
-            _cfgLocalShadowLift.Value = _state.LocalShadowLift;
-            _cfgLocalHighlightCompress.Value = _state.LocalHighlightCompress;
-            _cfgLocalDetail.Value = _state.LocalDetail;
-            _cfgIndoorEnabled.Value = _state.IndoorDarkeningEnabled;
-            _cfgIndoorDarkenEv.Value = _state.IndoorDarkenEv;
-            _cfgIndoorTorchPreserve.Value = _state.IndoorTorchPreserve;
-            _cfgLanguage.Value = _state.Language;
+            _suppressConfigEvent = true;
+            try
+            {
+                _cfgEnabled.Value = _state.Enabled;
+                _cfgTonemapper.Value = _state.Tonemapper;
+                _cfgLutName.Value = _state.SelectedLutName;
+                _cfgLutIntensity.Value = _state.LutIntensity;
+                _cfgExposure.Value = _state.Exposure;
+                _cfgTemperature.Value = _state.Temperature;
+                _cfgTint.Value = _state.Tint;
+                _cfgContrast.Value = _state.Contrast;
+                _cfgSaturation.Value = _state.Saturation;
+                _cfgGamma.Value = _state.Gamma;
+                _cfgAutoExp.Value = _state.AutoExposureEnabled;
+                _cfgAutoExpSpeedBright.Value = _state.AutoExposureSpeedBright;
+                _cfgAutoExpSpeedDark.Value = _state.AutoExposureSpeedDark;
+                _cfgAutoExpLowPct.Value = _state.AutoExposureLowPct;
+                _cfgAutoExpHighPct.Value = _state.AutoExposureHighPct;
+                _cfgAutoExpBias.Value = _state.AutoExposureBias;
+                _cfgAutoExpMinEv.Value = _state.AutoExposureMinEv;
+                _cfgAutoExpMaxEv.Value = _state.AutoExposureMaxEv;
+                _cfgLocalExp.Value = _state.LocalExposureEnabled;
+                _cfgLocalShadowLift.Value = _state.LocalShadowLift;
+                _cfgLocalHighlightCompress.Value = _state.LocalHighlightCompress;
+                _cfgLocalDetail.Value = _state.LocalDetail;
+                _cfgIndoorEnabled.Value = _state.IndoorDarkeningEnabled;
+                _cfgIndoorDarkenEv.Value = _state.IndoorDarkenEv;
+                _cfgIndoorTorchPreserve.Value = _state.IndoorTorchPreserve;
+                _cfgLanguage.Value = _state.Language;
+            }
+            finally
+            {
+                _suppressConfigEvent = false;
+            }
 
             _configDirty = true;
             _nextConfigSaveTime = Time.unscaledTime + ConfigSaveDebounceSeconds;
@@ -182,7 +202,14 @@ namespace TSCustomLut
             if (!_configDirty) return;
             if (!force && Time.unscaledTime < _nextConfigSaveTime) return;
             _configDirty = false;
-            try { Config.Save(); } catch { }
+            try
+            {
+                Config.Save();
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning($"Failed to save TSCustomLut config: {ex.Message}");
+            }
         }
 
         private void ReloadLuts()
@@ -245,6 +272,7 @@ namespace TSCustomLut
 
         private void OnDestroy()
         {
+            Config.SettingChanged -= OnConfigSettingChanged;
             FlushConfigIfNeeded(true);
             _renderer?.Dispose();
             _loader?.Dispose();
