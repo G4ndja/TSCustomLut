@@ -14,7 +14,7 @@ namespace TSCustomLut
     {
         public const string PluginGuid = "com.g4ndja.tscustomlut";
         public const string PluginName = "TSCustomLut";
-        public const string PluginVersion = "0.10.0";
+        public const string PluginVersion = "0.11.0";
 
         private const float ConfigSaveDebounceSeconds = 0.4f;
 
@@ -85,7 +85,7 @@ namespace TSCustomLut
             _toggleKey = Config.Bind("General", "ToggleKey", KeyCode.F4, "Hotkey to open/close the TSCustomLut window.");
             _cfgLanguage = Config.Bind("General", "Language", "EN", "UI language (EN or RU).");
             _cfgEnabled = Config.Bind("Grading", "Enabled", true, "Enable custom tonemapping and 3D LUT color grading.");
-            _cfgTonemapper = Config.Bind("Grading", "Tonemapper", TonemapperMode.AgXBase, "HDR tonemapper (Vanilla, AgXBase, AgXPunchy, ACESFilmic).");
+            _cfgTonemapper = Config.Bind("Grading", "Tonemapper", TonemapperMode.ACESFilmic, "HDR tonemapper (ACESFilmic, AgXBase, AgXPunchy, Vanilla).");
             _cfgLutName = Config.Bind("Grading", "SelectedLut", "None", "Name of the active 3D LUT.");
             _cfgLutIntensity = Config.Bind("Grading", "LutIntensity", 1.0f, new ConfigDescription("3D LUT blend strength.", new AcceptableValueRange<float>(0f, 1f)));
             _cfgExposure = Config.Bind("Grading", "Exposure", 0.0f, new ConfigDescription("Exposure adjustment in EV stops.", new AcceptableValueRange<float>(-2.5f, 2.5f)));
@@ -94,7 +94,7 @@ namespace TSCustomLut
             _cfgContrast = Config.Bind("Grading", "Contrast", 1.0f, new ConfigDescription("Contrast multiplier.", new AcceptableValueRange<float>(0.5f, 1.8f)));
             _cfgSaturation = Config.Bind("Grading", "Saturation", 1.0f, new ConfigDescription("Saturation multiplier.", new AcceptableValueRange<float>(0f, 2f)));
             _cfgGamma = Config.Bind("Grading", "Gamma", 1.0f, new ConfigDescription("Gamma correction.", new AcceptableValueRange<float>(0.5f, 1.8f)));
-            _cfgAutoExp = Config.Bind("Exposure", "AutoExposure", false, "Enable 64-bin GPU log-luminance histogram eye adaptation (auto exposure).");
+            _cfgAutoExp = Config.Bind("Exposure", "AutoExposure", true, "Enable 64-bin GPU log-luminance histogram eye adaptation (auto exposure).");
             _cfgAutoExpSpeedBright = Config.Bind("Exposure", "AutoExposureSpeedBright", 3.0f, new ConfigDescription("Eye adaptation speed when moving dark -> bright.", new AcceptableValueRange<float>(0.3f, 8f)));
             _cfgAutoExpSpeedDark = Config.Bind("Exposure", "AutoExposureSpeedDark", 1.2f, new ConfigDescription("Eye adaptation speed when moving bright -> dark.", new AcceptableValueRange<float>(0.2f, 6f)));
             _cfgAutoExpLowPct = Config.Bind("Exposure", "AutoExposureLowPercentile", 0.15f, new ConfigDescription("Histogram lower percentile cutoff (ignores darkest pixels).", new AcceptableValueRange<float>(0f, 0.85f)));
@@ -102,11 +102,11 @@ namespace TSCustomLut
             _cfgAutoExpBias = Config.Bind("Exposure", "AutoExposureBias", 0.0f, new ConfigDescription("Auto exposure target brightness bias (EV).", new AcceptableValueRange<float>(-1.5f, 1.5f)));
             _cfgAutoExpMinEv = Config.Bind("Exposure", "AutoExposureMinEv", -1.2f, new ConfigDescription("Minimum auto exposure EV offset.", new AcceptableValueRange<float>(-3f, 0f)));
             _cfgAutoExpMaxEv = Config.Bind("Exposure", "AutoExposureMaxEv", 0.65f, new ConfigDescription("Maximum auto exposure EV offset.", new AcceptableValueRange<float>(0f, 2f)));
-            _cfgLocalExp = Config.Bind("Exposure", "LocalExposure", false, "Enable 3D Bilateral Grid local exposure (shadow lift / highlight compression).");
+            _cfgLocalExp = Config.Bind("Exposure", "LocalExposure", true, "Enable 3D Bilateral Grid local exposure (shadow lift / highlight compression).");
             _cfgLocalShadowLift = Config.Bind("Exposure", "LocalShadowLift", 0.45f, new ConfigDescription("Local shadow lift strength.", new AcceptableValueRange<float>(0f, 1f)));
             _cfgLocalHighlightCompress = Config.Bind("Exposure", "LocalHighlightCompress", 0.40f, new ConfigDescription("Local highlight compression strength.", new AcceptableValueRange<float>(0f, 1f)));
             _cfgLocalDetail = Config.Bind("Exposure", "LocalDetail", 1.0f, new ConfigDescription("Bilateral Grid micro-detail clarity (1.0 = neutral).", new AcceptableValueRange<float>(0.5f, 1.5f)));
-            _cfgIndoorEnabled = Config.Bind("Exposure", "IndoorDarkening", false, "Darken ambient light inside roofed buildings and dungeons while preserving torches/fireplaces.");
+            _cfgIndoorEnabled = Config.Bind("Exposure", "IndoorDarkening", true, "Darken ambient light inside roofed buildings and dungeons while preserving torches/fireplaces.");
             _cfgIndoorDarkenEv = Config.Bind("Exposure", "IndoorDarkenEv", 0.75f, new ConfigDescription("Indoor ambient darkening strength in EV.", new AcceptableValueRange<float>(0f, 2f)));
             _cfgIndoorTorchPreserve = Config.Bind("Exposure", "IndoorTorchPreserve", 0.75f, new ConfigDescription("How strongly bright torches/fireplaces resist indoor darkening.", new AcceptableValueRange<float>(0f, 1f)));
         }
@@ -117,7 +117,7 @@ namespace TSCustomLut
             float highPct = Mathf.Clamp(_cfgAutoExpHighPct.Value, lowPct + 0.05f, 1f);
 
             _state.Enabled = _cfgEnabled.Value;
-            _state.Tonemapper = Enum.IsDefined(typeof(TonemapperMode), _cfgTonemapper.Value) ? _cfgTonemapper.Value : TonemapperMode.AgXBase;
+            _state.Tonemapper = Enum.IsDefined(typeof(TonemapperMode), _cfgTonemapper.Value) ? _cfgTonemapper.Value : TonemapperMode.ACESFilmic;
             _state.SelectedLutName = _cfgLutName.Value ?? "None";
             _state.LutIntensity = Mathf.Clamp01(_cfgLutIntensity.Value);
             _state.Exposure = Mathf.Clamp(_cfgExposure.Value, -2.5f, 2.5f);
@@ -220,11 +220,18 @@ namespace TSCustomLut
 
         private void Update()
         {
-            if (Input.GetKeyDown(_toggleKey.Value) && !IsTypingInUi())
+            if (Input.GetKeyDown(_toggleKey.Value) && !IsModifierHeld() && GUIUtility.keyboardControl == 0 && !IsTypingInUi())
             {
                 _window.IsOpen = !_window.IsOpen;
                 useGUILayout = _window.IsOpen;
             }
+        }
+
+        private static bool IsModifierHeld()
+        {
+            return Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt) ||
+                   Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl) ||
+                   Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
         }
 
         private static bool IsTypingInUi()
@@ -262,12 +269,18 @@ namespace TSCustomLut
 
         private static Camera TryGetBoardCamera()
         {
-            if (BoardSessionManager.HasInstance && BoardSessionManager.InBoard && CameraController.HasInstance)
+            // Never hook Login / Main Menu LDR cameras outside an active board
+            if (!BoardSessionManager.HasInstance || !BoardSessionManager.InBoard)
+                return null;
+
+            if (CameraController.HasInstance)
             {
                 var cam = CameraController.GetCamera();
                 if (cam != null) return cam;
             }
-            return Camera.main;
+
+            var mainCam = Camera.main;
+            return (mainCam != null && mainCam.allowHDR) ? mainCam : null;
         }
 
         private void OnDestroy()

@@ -28,12 +28,29 @@ Write-Host "Building $ModName v$Version..." -ForegroundColor Cyan
 
 # 2. Build shader AssetBundle if missing or requested
 if ($RebuildShader -or -not (Test-Path -LiteralPath $BundleOut)) {
-    $unityExe = Get-ChildItem 'C:\Program Files\Unity\Hub\Editor' -Directory -ErrorAction SilentlyContinue |
+    $unityDirs = Get-ChildItem 'C:\Program Files\Unity\Hub\Editor' -Directory -ErrorAction SilentlyContinue |
         Where-Object { $_.Name -like '2021.3.*' } |
-        Sort-Object Name -Descending |
-        ForEach-Object { Join-Path $_.FullName 'Editor\Unity.exe' } |
-        Where-Object { Test-Path $_ } |
-        Select-Object -First 1
+        Sort-Object Name -Descending
+
+    $unityExe = $null
+    $playerDll = Join-Path "${env:ProgramFiles(x86)}" 'Steam\steamapps\common\TaleSpire\UnityPlayer.dll'
+    if (Test-Path -LiteralPath $playerDll) {
+        $fileVer = (Get-Item -LiteralPath $playerDll).VersionInfo.FileVersion
+        if ($fileVer -match '^(\d+\.\d+\.\d+)') {
+            $exactPrefix = $Matches[1]
+            $unityExe = $unityDirs |
+                Where-Object { $_.Name -like "$exactPrefix*" } |
+                ForEach-Object { Join-Path $_.FullName 'Editor\Unity.exe' } |
+                Where-Object { Test-Path $_ } |
+                Select-Object -First 1
+        }
+    }
+    if (-not $unityExe) {
+        $unityExe = $unityDirs |
+            ForEach-Object { Join-Path $_.FullName 'Editor\Unity.exe' } |
+            Where-Object { Test-Path $_ } |
+            Select-Object -First 1
+    }
     if (-not $unityExe) { throw 'Unity 2021.3.x Editor not found in Unity Hub.' }
 
     $tmpProj = Join-Path $env:TEMP "TSCustomLut_ShaderBuild"
@@ -78,11 +95,6 @@ $ZipPath = Join-Path $DistDir "$ModName-$Version.zip"
 if (Test-Path -LiteralPath $ZipPath) { Remove-Item -LiteralPath $ZipPath -Force }
 
 $IconPath = Join-Path $Root 'package\icon.png'
-if (-not (Test-Path -LiteralPath $IconPath)) {
-    # Copy placeholder icon from sibling mod if not yet created
-    $fallbackIcon = 'C:\Talespiremods\TSDynamicWeather-Effects\package\icon.png'
-    if (Test-Path -LiteralPath $fallbackIcon) { Copy-Item $fallbackIcon $IconPath }
-}
 
 $zip = [System.IO.Compression.ZipFile]::Open($ZipPath, [System.IO.Compression.ZipArchiveMode]::Create)
 try {

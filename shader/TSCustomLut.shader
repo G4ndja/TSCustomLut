@@ -67,13 +67,14 @@ Shader "Hidden/TSCustomLut/ColorGrading"
             float _AutoExposureMinEv;
             float _AutoExposureMaxEv;
             float _AutoExposureBias;
-            float _LocalExposureEnabled;
+            float _TSCustomLut_LocalExposureEnabled;
             float _UseBilateralGrid;
             float _LocalShadowLift;
             float _LocalHighlightCompress;
             float _LocalDetail;
             float _IndoorDarken;
             float _IndoorTorchPreserve;
+            float _TSCustomLut_WriteLumaInAlpha;   // 1 when PPv2 FXAA (keepAlpha=false) expects perceptual luma in .a
 
             float3 LinearToSRGBCustom(float3 c)
             {
@@ -92,7 +93,7 @@ Shader "Hidden/TSCustomLut/ColorGrading"
             }
 
             // --- AgX (Troy Sobotka / Blender 4.0) ---
-            // Returns display-encoded sRGB-like [0..1] (avoids redundant pow(2.2) -> LinearToSRGB roundtrip)
+            // Exposure-matched to ACES Filmic, no pre-outset saturation overshoot, full HDR rolloff up to maxEv.
             float3 AgXDefaultContrastApprox(float3 x)
             {
                 float3 x2 = x * x;
@@ -108,7 +109,8 @@ Shader "Hidden/TSCustomLut/ColorGrading"
 
             float3 TonemapAgXEncoded(float3 val, bool punchy)
             {
-                val = max(val, 0.0);
+                // Pre-scale by 0.72 so AgX mid-gray matches ACES Filmic without clipping HDR highlights
+                val = max(val, 0.0) * 0.72;
                 const float3x3 agxMat = float3x3(
                     0.842479062253094,  0.0784335999999992, 0.0792237451477643,
                     0.0423282422610123, 0.878468636469772,  0.0791661274605434,
@@ -126,17 +128,19 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                 val = mul(agxMat, val);
                 val = clamp(log2(max(val, 1e-6)), minEv, maxEv);
                 val = (val - minEv) / (maxEv - minEv);
-                val = AgXDefaultContrastApprox(val);
+                val = saturate(AgXDefaultContrastApprox(val));
 
-                if (punchy)
-                {
-                    val = pow(max(val, 0.0), float3(1.35, 1.35, 1.35));
-                    float luma = dot(val, float3(0.2126, 0.7152, 0.0722));
-                    val = luma + 1.4 * (val - luma);
-                }
+                // Apply contrast power inside inset space (slope = 1.0 preserves full HDR rolloff to maxEv)
+                float power = punchy ? 1.38 : 1.22;
+                val = pow(val, float3(power, power, power));
 
-                val = mul(agxMatInv, val);
-                return saturate(val);
+                // Apply outset matrix BEFORE saturation look so gamut inset stays intact on bright torches/spells
+                val = saturate(mul(agxMatInv, val));
+
+                float sat = punchy ? 1.28 : 1.12;
+                float luma = dot(val, float3(0.2126, 0.7152, 0.0722));
+                val = saturate(luma + sat * (val - luma));
+                return val;
             }
 
             // --- ACES Filmic (Stephen Hill fitted) ---
@@ -149,7 +153,7 @@ Shader "Hidden/TSCustomLut/ColorGrading"
 
             float3 TonemapACES(float3 color)
             {
-                color = max(color, 0.0);
+                color = clamp(color, 0.0, 65504.0);
                 const float3x3 acesInput = float3x3(
                     0.59719, 0.35458, 0.04823,
                     0.07600, 0.90834, 0.01566,
@@ -178,20 +182,22 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                 return max(c * wb, 0.0);
             }
 
-            fixed4 frag(v2f i) : SV_Target
+            float4 frag(v2f i) : SV_Target
             {
                 float4 src = tex2D(_MainTex, i.uv);
-                float3 col = max(src.rgb, 0.0);
+                // Guard against both NaN and +Inf (prevents +Inf/+Inf = NaN in RRTAndODTFit)
+                float3 col = clamp(src.rgb, 0.0, 65504.0);
+                if (!(col.r >= 0.0 && col.r <= 65504.0)) col.r = 0.0;
+                if (!(col.g >= 0.0 && col.g <= 65504.0)) col.g = 0.0;
+                if (!(col.b >= 0.0 && col.b <= 65504.0)) col.b = 0.0;
 
                 bool isVanilla = (_Tonemapper == 0);
                 float atmoDelta = _AtmosphereExposure - 1.0;
                 float totalEv = _Exposure + atmoDelta;
 
-                // Vanilla mode receives post-tonemapped SDR [0..1] (with +1 EV already baked in by PPv2),
-                // so shift baseline key & emissive thresholds appropriately.
                 float baseKey = isVanilla ? -1.85 : -2.35;
                 float adaptedLogLuma = baseKey;
-                if (_AutoExposureEnabled > 0.5 || _LocalExposureEnabled > 0.5)
+                if (_AutoExposureEnabled > 0.5 || _TSCustomLut_LocalExposureEnabled > 0.5)
                 {
                     adaptedLogLuma = tex2D(_TSCustomLut_AdaptedLumaTex, float2(0.5, 0.5)).r;
                     if (!(adaptedLogLuma >= -12.0 && adaptedLogLuma <= 8.0))
@@ -205,7 +211,7 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                     totalEv += autoEv;
                 }
 
-                if (_LocalExposureEnabled > 0.5)
+                if (_TSCustomLut_LocalExposureEnabled > 0.5)
                 {
                     if (_UseBilateralGrid > 0.5)
                     {
@@ -229,9 +235,12 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                         }
                         else
                         {
-                            float broadHighExcess = max(0.0, (spatialLogLuma - adaptedLogLuma) - 0.90);
                             float localLightSpike = max(0.0, baseLogLuma - spatialLogLuma);
-                            float torchProtect = 1.0 - smoothstep(0.35, 1.40, localLightSpike);
+                            float torchProtect = 1.0 - smoothstep(0.55, 1.80, localLightSpike);
+                            // Blend toward edge-preserving baseLogLuma when not a sharp point-light spike so broad
+                            // sunlit ground/cliff borders next to dark walls compress smoothly without a bright edge band.
+                            float effectiveHighLuma = lerp(spatialLogLuma, baseLogLuma, 0.50 * torchProtect);
+                            float broadHighExcess = max(0.0, (effectiveHighLuma - adaptedLogLuma) - 0.90);
                             float emissiveProtect = isVanilla
                                 ? (1.0 - smoothstep(-0.75, -0.05, pixLogLuma))
                                 : (1.0 - smoothstep(0.50, 2.20, pixLogLuma));
@@ -262,9 +271,11 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                 if (_IndoorDarken > 0.001)
                 {
                     float curLuma = dot(col * exp2(totalEv), float3(0.2126, 0.7152, 0.0722));
+                    // Higher HDR threshold (0.18..0.75) ensures sunlit rooms with cut-away roofs still darken
+                    // cleanly while genuine warm torch/fireplace pools stay bright and vivid.
                     float brightMask = isVanilla
-                        ? smoothstep(0.14, 0.72, curLuma)
-                        : smoothstep(0.05, 0.45, curLuma);
+                        ? smoothstep(0.22, 0.78, curLuma)
+                        : smoothstep(0.18, 0.75, curLuma);
                     float darkenWeight = 1.0 - brightMask * saturate(_IndoorTorchPreserve);
                     totalEv -= _IndoorDarken * darkenWeight;
                 }
@@ -274,15 +285,17 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                 if (abs(_Temperature) > 0.0001 || abs(_Tint) > 0.0001)
                     col = ApplyWhiteBalance(col, _Temperature, _Tint);
 
-                // 2. HDR Tonemapping + Display-Space Grading (avoid redundant pow roundtrips when neutral)
+                // 2. HDR Tonemapping + Display-Space Grading (IEC sRGB consistent for both AgX & ACES)
                 bool needPostGrade = (abs(_Contrast - 1.0) > 0.001) ||
                                      (abs(_Saturation - 1.0) > 0.001) ||
                                      (abs(_Gamma - 1.0) > 0.001) ||
                                      (_LutSize > 1.5 && _LutIntensity > 0.001);
 
+                float3 outSrgb = 0.0;
+                bool hasOutSrgb = false;
+
                 if (_Tonemapper == 1 || _Tonemapper == 2)
                 {
-                    // AgX already outputs ~gamma-2.2 display-encoded RGB; apply sRGB grading directly without extra pow roundtrip
                     float3 srgb = TonemapAgXEncoded(col, _Tonemapper == 2);
                     if (needPostGrade)
                     {
@@ -305,7 +318,10 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                             srgb = lerp(srgb, lutCol, _LutIntensity);
                         }
                     }
-                    col = pow(max(srgb, 0.0), 2.2);
+                    outSrgb = srgb;
+                    hasOutSrgb = true;
+                    // Use exact IEC sRGB decode so near-blacks & 3D LUTs match FinalPass / sRGB backbuffer 1:1
+                    col = SRGBToLinearCustom(srgb);
                 }
                 else
                 {
@@ -333,11 +349,21 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                             float3 lutCol = tex3D(_LutTex, lutIn * scale + offset).rgb;
                             srgb = lerp(srgb, lutCol, _LutIntensity);
                         }
+                        outSrgb = srgb;
+                        hasOutSrgb = true;
                         col = SRGBToLinearCustom(srgb);
                     }
                 }
 
-                return float4(col, src.a);
+                // Write fresh perceptual luma into alpha when PPv2 FXAA (LumaInAlpha) runs in FinalPass
+                float outAlpha = src.a;
+                if (_TSCustomLut_WriteLumaInAlpha > 0.5)
+                {
+                    float3 lumaSrc = hasOutSrgb ? outSrgb : LinearToSRGBCustom(saturate(col));
+                    outAlpha = dot(lumaSrc, float3(0.2126, 0.7152, 0.0722));
+                }
+
+                return float4(col, outAlpha);
             }
             ENDCG
         }
@@ -350,7 +376,7 @@ Shader "Hidden/TSCustomLut/ColorGrading"
             #pragma fragment fragLogLuma
             #pragma target 3.0
 
-            float4 _TSCustomLut_LumaStep; // (0.33 / lumaW, 0.33 / lumaH, 0, 0)
+            float4 _TSCustomLut_LumaStep;
 
             float4 fragLogLuma(v2f i) : SV_Target
             {
@@ -362,8 +388,10 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                     [unroll]
                     for (int x = -1; x <= 1; x++)
                     {
-                        float3 c = max(tex2D(_MainTex, i.uv + float2(x, y) * stepUv).rgb, 0.0);
-                        sumLuma += dot(c, float3(0.2126, 0.7152, 0.0722));
+                        float3 c = clamp(tex2D(_MainTex, i.uv + float2(x, y) * stepUv).rgb, 0.0, 65504.0);
+                        float l = dot(c, float3(0.2126, 0.7152, 0.0722));
+                        if (l >= 0.0 && l <= 65504.0)
+                            sumLuma += l;
                     }
                 }
                 float luma = sumLuma * (1.0 / 9.0);
@@ -394,7 +422,7 @@ Shader "Hidden/TSCustomLut/ColorGrading"
             ENDCG
         }
 
-        // Pass 3: 1x1 Temporal Eye Adaptation Fallback (asymmetric Bright/Dark + NaN/Inf safe)
+        // Pass 3: 1x1 Temporal Eye Adaptation Fallback (per-tap NaN guard + asymmetric Bright/Dark)
         Pass
         {
             CGPROGRAM
@@ -419,6 +447,8 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                     {
                         float2 uv = float2((x + 0.5) * 0.25, (y + 0.5) * 0.25);
                         float sampleVal = tex2D(_MainTex, uv).r;
+                        if (!(sampleVal >= -12.0 && sampleVal <= 8.0))
+                            continue;
                         float2 d = uv - 0.5;
                         float centerW = 1.0 - 0.65 * dot(d, d);
                         weightedSum += sampleVal * centerW;
@@ -426,7 +456,9 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                         peakLuma = max(peakLuma, sampleVal);
                     }
                 }
-                float avg = lerp(weightedSum / max(weightTotal, 1e-4), peakLuma, 0.15);
+                float avg = (weightTotal > 1e-4)
+                    ? lerp(weightedSum / weightTotal, peakLuma, 0.15)
+                    : -2.35;
                 if (!(avg >= -12.0 && avg <= 8.0))
                     avg = -2.35;
 

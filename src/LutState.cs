@@ -11,7 +11,7 @@ namespace TSCustomLut
     internal sealed class LutState
     {
         public bool Enabled = true;
-        public TonemapperMode Tonemapper = TonemapperMode.AgXBase;
+        public TonemapperMode Tonemapper = TonemapperMode.ACESFilmic;
 
         public string SelectedLutName = "None";
         public float LutIntensity = 1.0f;
@@ -23,7 +23,7 @@ namespace TSCustomLut
         public float Saturation = 1.0f;
         public float Gamma = 1.0f;
 
-        public bool AutoExposureEnabled = false;
+        public bool AutoExposureEnabled = true;
         public float AutoExposureSpeedBright = 3.0f;
         public float AutoExposureSpeedDark = 1.2f;
         public float AutoExposureLowPct = 0.15f;
@@ -32,12 +32,12 @@ namespace TSCustomLut
         public float AutoExposureMinEv = -1.2f;
         public float AutoExposureMaxEv = 0.65f;
 
-        public bool LocalExposureEnabled = false;
+        public bool LocalExposureEnabled = true;
         public float LocalShadowLift = 0.45f;
         public float LocalHighlightCompress = 0.40f;
         public float LocalDetail = 1.0f;
 
-        public bool IndoorDarkeningEnabled = false;
+        public bool IndoorDarkeningEnabled = true;
         public float IndoorDarkenEv = 0.75f;
         public float IndoorTorchPreserve = 0.75f;
         public float CurrentIndoorFactor = 0.0f;

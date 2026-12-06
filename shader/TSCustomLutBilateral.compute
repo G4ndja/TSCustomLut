@@ -154,38 +154,44 @@ float2 LoadPong(int x, int y, int z)
     return _GridPongBuffer[VoxelIndex(cx, cy, cz)];
 }
 
-[numthreads(8, 4, 2)]
+[numthreads(8, 4, 1)]
 void CSBlurZAndWrite(uint3 id : SV_DispatchThreadID)
 {
-    if (id.x >= GRID_W || id.y >= GRID_H || id.z >= GRID_D)
+    if (id.x >= GRID_W || id.y >= GRID_H)
         return;
 
     int x = (int)id.x;
     int y = (int)id.y;
-    int z = (int)id.z;
 
-    // Gentle 3-tap blur along luminance Z [0.25, 0.50, 0.25] keeps high-contrast edges razor sharp
-    // (torches & sunlit roofs stay separated from adjacent dark stone walls => zero halos).
-    float2 acc =
-        LoadPong(x, y, z - 1) * 0.25 +
-        LoadPong(x, y, z)     * 0.50 +
-        LoadPong(x, y, z + 1) * 0.25;
-
-    float sliceCenterLog = LOG_LUMA_MIN + ((float)id.z / (float)(GRID_D - 1)) * LOG_LUMA_RANGE;
-    float baseLogLuma = (acc.y > 1e-4)
-        ? (LOG_LUMA_MIN + saturate(acc.x / acc.y) * LOG_LUMA_RANGE)
-        : sliceCenterLog;
-
-    // Also compute pure wide spatial average at (x, y) across all Z slices so Pass 0 can distinguish
-    // small bright point lights (torches, fireplaces, magic — NEVER compress!) from broad sunlit zones.
+    // Load all 16 Z slices once per (x, y) — eliminates 16x redundant global memory reads
+    float2 slices[GRID_D];
     float2 spatialAcc = float2(0.0, 0.0);
     [unroll]
-    for (int sz = 0; sz < GRID_D; sz++)
-        spatialAcc += LoadPong(x, y, sz);
+    for (int z = 0; z < GRID_D; z++)
+    {
+        float2 s = _GridPongBuffer[VoxelIndex((uint)x, (uint)y, (uint)z)];
+        slices[z] = s;
+        spatialAcc += s;
+    }
 
     float spatialLogLuma = (spatialAcc.y > 1e-4)
         ? (LOG_LUMA_MIN + saturate(spatialAcc.x / spatialAcc.y) * LOG_LUMA_RANGE)
-        : baseLogLuma;
+        : -2.35;
 
-    _BilateralGridUAV[id] = float2(baseLogLuma, spatialLogLuma);
+    // Gentle 3-tap blur along luminance Z [0.25, 0.50, 0.25] keeps high-contrast edges razor sharp
+    [unroll]
+    for (int z = 0; z < GRID_D; z++)
+    {
+        int zm = max(z - 1, 0);
+        int zp = min(z + 1, GRID_D - 1);
+        float2 acc = slices[zm] * 0.25 + slices[z] * 0.50 + slices[zp] * 0.25;
+
+        float sliceCenterLog = LOG_LUMA_MIN + ((float)z / (float)(GRID_D - 1)) * LOG_LUMA_RANGE;
+        float baseLogLuma = (acc.y > 1e-4)
+            ? (LOG_LUMA_MIN + saturate(acc.x / acc.y) * LOG_LUMA_RANGE)
+            : sliceCenterLog;
+
+        float outSpatial = (spatialAcc.y > 1e-4) ? spatialLogLuma : baseLogLuma;
+        _BilateralGridUAV[uint3((uint)x, (uint)y, (uint)z)] = float2(baseLogLuma, outSpatial);
+    }
 }

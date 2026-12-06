@@ -16,7 +16,7 @@ Client-side HDR tonemapping (**AgX**, **AgX Punchy**, **ACES Filmic**), GPU **Hi
 - **3D Bilateral Grid Local Exposure**: Edge-preserving shadow lift, highlight compression (while keeping torches, fireplaces, and magic glowing brightly), and **Detail Clarity** with zero halos.
 - **Indoor Darkening**: Lightweight roof/ceiling detection that gently dims leaking ambient light inside roofed rooms and dungeons while preserving warm torch and fireplace light pools.
 - **Custom 3D LUTs (`.cube` & `.png`)**: Drop `.cube` (including hybrid 1D+3D shaper LUTs) or `.png` LUTs (horizontal/vertical strips and `64×64` / `512×512` square grids/HaldCLUTs) into `LUTs/` and click **Reload** without restarting the game. Includes 5 built-in presets (*Dark Fantasy*, *Warm Candlelight*, *Cold North*, *Cinematic Teal & Orange*, *Noir*).
-- **Fine-Tuning & EN/RU UI**: Exposure, luminance-preserving Temperature & Tint, Contrast, Saturation, Gamma, LUT Intensity, instant **Hold: Before** comparison, and a live **EN / RU** toggle right in the header (English by default).
+- **Fine-Tuning & EN/RU UI**: Ready out of the box (**ACES Filmic**, Auto Exposure, Local Exposure, and Indoor Darkening enabled by default) with a compact dark panel, collapsible **Adv** drawers next to every feature, instant **Hold: Before** comparison, and a live **EN / RU** toggle right in the header (English by default).
 
 ### Controls
 - **`F4`** — Open / close the `TSCustomLut` window (`Esc` closes the window). You can rebind the hotkey in your mod manager's **Config editor**.
@@ -38,7 +38,7 @@ Licensed under the [MIT License](LICENSE).
 - **3D Bilateral Grid локальная экспозиция**: подъём глубоких теней и сжатие широких пересветов без ореолов вокруг факелов и крыш (с защитой яркого свечения огня и магии) + ползунок **Чёткость деталей**.
 - **Затемнение помещений (Indoor Darkening)**: лёгкое определение крыши/перекрытий, приглушающее «протекающий» ambient в закрытых комнатах и данжах при сохранении тёплого света от факелов и каминов.
 - **Кастомные 3D LUT (`.cube` и `.png`)**: закиньте `.cube` (включая гибридные 1D+3D) или `.png` LUT (горизонтальные/вертикальные полосы и квадратные `64×64` / `512×512` сетки/HaldCLUT) в папку `LUTs/` и нажмите **Обновить** без перезапуска игры. Встроено 5 готовых пресетов (*Dark Fantasy*, *Warm Candlelight*, *Cold North*, *Cinematic Teal & Orange*, *Noir*).
-- **Тонкая настройка и языки `EN / RU`**: экспозиция, баланс белого без сдвига яркости, контраст, насыщенность, гамма, сила LUT, мгновенная кнопка **Удерж.: До** и переключатель **EN / RU** в шапке окна (по умолчанию английский).
+- **Тонкая настройка и языки `EN / RU`**: работает «из коробки» (**ACES Filmic**, автоэкспозиция, локальная экспозиция и затемнение помещений включены по умолчанию), компактное тёмное меню со сворачиваемыми вкладками **Доп** рядом с каждой функцией, мгновенная кнопка **Удерж.: До** и переключатель **EN / RU** в шапке окна (по умолчанию английский).
 
 ### Управление
 - **`F4`** — открыть / закрыть окно `TSCustomLut` (`Esc` закрывает окно). Клавишу можно переназначить во вкладке **Config editor** менеджера модов.

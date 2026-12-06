@@ -214,6 +214,12 @@ namespace TSCustomLut
             int shaper1DSize = 0;
             domainMin = Vector3.zero;
             domainMax = Vector3.one;
+            Vector3 fileDomainMin = Vector3.zero;
+            Vector3 fileDomainMax = Vector3.one;
+            bool hasFileDomain = false;
+            Vector3 input3DMin = Vector3.zero;
+            Vector3 input3DMax = Vector3.one;
+            bool has3DInputRange = false;
             Vector3 shaperMin = Vector3.zero;
             Vector3 shaperMax = Vector3.one;
             bool hasShaperRange = false;
@@ -252,7 +258,10 @@ namespace TSCustomLut
                     {
                         var p = line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
                         if (p.Length >= 4 && TryParseF(p[1], out float x) && TryParseF(p[2], out float y) && TryParseF(p[3], out float z))
-                            domainMin = new Vector3(x, y, z);
+                        {
+                            fileDomainMin = new Vector3(x, y, z);
+                            hasFileDomain = true;
+                        }
                         continue;
                     }
 
@@ -260,7 +269,10 @@ namespace TSCustomLut
                     {
                         var p = line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
                         if (p.Length >= 4 && TryParseF(p[1], out float x) && TryParseF(p[2], out float y) && TryParseF(p[3], out float z))
-                            domainMax = new Vector3(x, y, z);
+                        {
+                            fileDomainMax = new Vector3(x, y, z);
+                            hasFileDomain = true;
+                        }
                         continue;
                     }
 
@@ -269,8 +281,9 @@ namespace TSCustomLut
                         var p = line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
                         if (p.Length >= 3 && TryParseF(p[1], out float lo) && TryParseF(p[2], out float hi))
                         {
-                            domainMin = new Vector3(lo, lo, lo);
-                            domainMax = new Vector3(hi, hi, hi);
+                            input3DMin = new Vector3(lo, lo, lo);
+                            input3DMax = new Vector3(hi, hi, hi);
+                            has3DInputRange = true;
                         }
                         continue;
                     }
@@ -319,11 +332,18 @@ namespace TSCustomLut
             // If hybrid 1D+3D .cube includes a 1D shaper table, bake lut3D(shaper1D(x)) on CPU at load time
             if (shaper1D != null && idx1D == shaper1D.Length)
             {
-                colors = BakeShaperInto3DLut(shaper1D, colors, size, domainMin, domainMax);
+                Vector3 bake3DMin = has3DInputRange ? input3DMin : (hasShaperRange ? fileDomainMin : Vector3.zero);
+                Vector3 bake3DMax = has3DInputRange ? input3DMax : (hasShaperRange ? fileDomainMax : Vector3.one);
+                colors = BakeShaperInto3DLut(shaper1D, colors, size, bake3DMin, bake3DMax);
                 if (hasShaperRange)
                 {
                     domainMin = shaperMin;
                     domainMax = shaperMax;
+                }
+                else if (hasFileDomain)
+                {
+                    domainMin = fileDomainMin;
+                    domainMax = fileDomainMax;
                 }
                 else
                 {
@@ -332,8 +352,16 @@ namespace TSCustomLut
                 }
                 log?.LogInfo($"Baked {idx1D}-entry 1D shaper into {size}³ 3D LUT '{Path.GetFileName(path)}'.");
             }
+            else
+            {
+                domainMin = has3DInputRange ? input3DMin : fileDomainMin;
+                domainMax = has3DInputRange ? input3DMax : fileDomainMax;
+            }
 
-            var tex = new Texture3D(size, size, size, TextureFormat.RGBAHalf, false)
+            TextureFormat texFmt = SystemInfo.SupportsTextureFormat(TextureFormat.RGBAHalf)
+                ? TextureFormat.RGBAHalf
+                : TextureFormat.RGBA32;
+            var tex = new Texture3D(size, size, size, texFmt, false)
             {
                 wrapMode = TextureWrapMode.Clamp,
                 filterMode = FilterMode.Bilinear,
@@ -516,18 +544,22 @@ namespace TSCustomLut
         }
 
         /// <summary>
-        /// Color-agnostic Classic HaldCLUT vs Tile Grid detector (works on monochrome, Noir, Sepia, and inverted LUTs).
-        /// In Classic HaldCLUT, row yTop = level-1 -> level wraps G from 1 back to 0 across the entire width (huge jump);
-        /// in Tile Grid (OBS/ReShade), rows level-2 -> level-1 -> level are smooth consecutive G rows inside the top tiles.
+        /// Color-agnostic Classic HaldCLUT vs Tile Grid detector (works on monochrome, Noir, Sepia, posterized, and inverted LUTs).
+        /// In Classic HaldCLUT, row yTop = level-1 -> level wraps G from 1 back to 0 just like row size-1 -> size;
+        /// in Tile Grid (OBS/ReShade), row level-1 -> level is inside the top tiles whereas size-1 -> size is a major tile boundary.
         /// </summary>
         private static bool DetectClassicHaldClut(Color[] src, int w, int h, int level)
         {
+            int size = level * level;
             int rowPrev = ((h - 1) - (level - 2)) * w;
             int rowBefore = ((h - 1) - (level - 1)) * w;
             int rowAfter = ((h - 1) - level) * w;
+            int tileBefore = ((h - 1) - (size - 1)) * w;
+            int tileAfter = ((h - 1) - size) * w;
 
             float insideDelta = 0f;
-            float acrossDelta = 0f;
+            float levelJump = 0f;
+            float tileJump = 0f;
             int step = Mathf.Max(1, w / 32);
 
             for (int x = 0; x < w; x += step)
@@ -535,12 +567,15 @@ namespace TSCustomLut
                 Color cPrev = src[rowPrev + x];
                 Color cBefore = src[rowBefore + x];
                 Color cAfter = src[rowAfter + x];
+                Color cTileBefore = src[tileBefore + x];
+                Color cTileAfter = src[tileAfter + x];
 
                 insideDelta += Mathf.Abs(cBefore.r - cPrev.r) + Mathf.Abs(cBefore.g - cPrev.g) + Mathf.Abs(cBefore.b - cPrev.b);
-                acrossDelta += Mathf.Abs(cAfter.r - cBefore.r) + Mathf.Abs(cAfter.g - cBefore.g) + Mathf.Abs(cAfter.b - cBefore.b);
+                levelJump += Mathf.Abs(cAfter.r - cBefore.r) + Mathf.Abs(cAfter.g - cBefore.g) + Mathf.Abs(cAfter.b - cBefore.b);
+                tileJump += Mathf.Abs(cTileAfter.r - cTileBefore.r) + Mathf.Abs(cTileAfter.g - cTileBefore.g) + Mathf.Abs(cTileAfter.b - cTileBefore.b);
             }
 
-            return acrossDelta > insideDelta * 2.5f + 0.5f;
+            return levelJump > insideDelta * 2.5f + 0.5f && levelJump > tileJump * 0.5f;
         }
 
         private static bool TryParseF(string s, out float value)
