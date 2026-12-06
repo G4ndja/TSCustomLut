@@ -15,7 +15,7 @@ namespace TSCustomLut
     {
         public const string PluginGuid = "com.g4ndja.tscustomlut";
         public const string PluginName = "TSCustomLut";
-        public const string PluginVersion = "0.12.1";
+        public const string PluginVersion = "1.0.0";
 
         private const float ConfigSaveDebounceSeconds = 0.4f;
 
@@ -49,6 +49,8 @@ namespace TSCustomLut
         private ConfigEntry<float> _cfgAmbientNeutralizeStrength;
         private ConfigEntry<float> _cfgShadowTintStrength;
         private ConfigEntry<string> _cfgLanguage;
+        private ConfigEntry<float> _cfgWindowX;
+        private ConfigEntry<float> _cfgWindowY;
 
         private LutState _state;
         private LutLoader _loader;
@@ -76,7 +78,9 @@ namespace TSCustomLut
             Config.SettingChanged += OnConfigSettingChanged;
 
             string pluginDir = Path.GetDirectoryName(Info.Location) ?? Paths.PluginPath;
-            _loader = new LutLoader(pluginDir, Logger);
+            string configLutDir = Path.Combine(Paths.ConfigPath, PluginName, "LUTs");
+            string legacyLutDir = Path.Combine(pluginDir, "LUTs");
+            _loader = new LutLoader(configLutDir, legacyLutDir, Logger);
             _activeLut = _loader.FindByName(_state.SelectedLutName);
             _renderer = new LutRenderer(Logger);
             _restoreHook = gameObject.AddComponent<AmbientRestoreHook>();
@@ -91,6 +95,8 @@ namespace TSCustomLut
         {
             _toggleKey = Config.Bind("General", "ToggleKey", KeyCode.F4, "Hotkey to open/close the TSCustomLut window.");
             _cfgLanguage = Config.Bind("General", "Language", "EN", "UI language (EN or RU).");
+            _cfgWindowX = Config.Bind("UI", "WindowX", -1f, "Saved window X position (-1 = default left-center).");
+            _cfgWindowY = Config.Bind("UI", "WindowY", -1f, "Saved window Y position (-1 = default left-center).");
             _cfgEnabled = Config.Bind("Grading", "Enabled", true, "Enable custom tonemapping and 3D LUT color grading.");
             _cfgTonemapper = Config.Bind("Grading", "Tonemapper", TonemapperMode.ACESFilmic, "HDR tonemapper (ACESFilmic, AgXBase, AgXPunchy, Vanilla).");
             _cfgLutName = Config.Bind("Grading", "SelectedLut", "None", "Name of the active 3D LUT.");
@@ -155,6 +161,8 @@ namespace TSCustomLut
             _state.AmbientNeutralizeStrength = Mathf.Clamp01(_cfgAmbientNeutralizeStrength.Value);
             _state.ShadowTintStrength = Mathf.Clamp01(_cfgShadowTintStrength.Value);
             _state.Language = string.Equals(_cfgLanguage.Value, "RU", StringComparison.OrdinalIgnoreCase) ? "RU" : "EN";
+            _state.WindowX = _cfgWindowX.Value;
+            _state.WindowY = _cfgWindowY.Value;
 
             if (_loader != null)
                 _activeLut = _loader.FindByName(_state.SelectedLutName);
@@ -164,6 +172,8 @@ namespace TSCustomLut
         {
             if (_suppressConfigEvent) return;
             ApplyConfigToState();
+            if (e?.ChangedSetting == _cfgWindowX || e?.ChangedSetting == _cfgWindowY)
+                _window?.ReloadPositionFromState();
             _configDirty = true;
             _nextConfigSaveTime = Time.unscaledTime + ConfigSaveDebounceSeconds;
         }
@@ -203,6 +213,8 @@ namespace TSCustomLut
                 _cfgAmbientNeutralizeStrength.Value = _state.AmbientNeutralizeStrength;
                 _cfgShadowTintStrength.Value = _state.ShadowTintStrength;
                 _cfgLanguage.Value = _state.Language;
+                _cfgWindowX.Value = _state.WindowX;
+                _cfgWindowY.Value = _state.WindowY;
             }
             finally
             {
@@ -232,6 +244,11 @@ namespace TSCustomLut
         {
             _loader.Reload();
             _activeLut = _loader.FindByName(_state.SelectedLutName);
+            if (!string.Equals(_state.SelectedLutName, _activeLut.Name, StringComparison.OrdinalIgnoreCase))
+            {
+                _state.SelectedLutName = _activeLut.Name;
+                SaveStateToConfig();
+            }
         }
 
         private void Update()
@@ -269,6 +286,7 @@ namespace TSCustomLut
                 _state.BeforeHold = false;
                 if (useGUILayout) useGUILayout = false;
             }
+            _window.SyncBlocker();
 
             Camera cam = TryGetBoardCamera();
             _renderer.Sync(cam, _state, _activeLut);
@@ -301,6 +319,7 @@ namespace TSCustomLut
 
         private void OnDisable()
         {
+            if (_window != null) _window.IsOpen = false;
             _renderer?.RestoreEnvironmentBeforeUpdate();
         }
 

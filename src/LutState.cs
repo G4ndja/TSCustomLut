@@ -48,6 +48,8 @@ namespace TSCustomLut
 
         public bool BeforeHold = false;
         public string Language = "EN";
+        public float WindowX = -1f;
+        public float WindowY = -1f;
 
         public void ResetGrading()
         {

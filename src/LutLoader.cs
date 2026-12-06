@@ -23,21 +23,24 @@ namespace TSCustomLut
     internal sealed class LutLoader : IDisposable
     {
         private readonly string _lutDir;
+        private readonly string _legacyLutDir;
         private readonly ManualLogSource _log;
         private readonly List<LutEntry> _entries = new List<LutEntry>();
 
         public IReadOnlyList<LutEntry> Entries => _entries;
         public string LutDirectory => _lutDir;
 
-        public LutLoader(string pluginDir, ManualLogSource log)
+        public LutLoader(string configLutDir, string legacyPluginLutDir, ManualLogSource log)
         {
-            _lutDir = Path.Combine(pluginDir, "LUTs");
+            _lutDir = configLutDir;
+            _legacyLutDir = legacyPluginLutDir;
             _log = log;
             EnsureDirectory();
+            MigrateLegacyLuts();
             Reload();
         }
 
-        private void EnsureDirectory()
+        internal void EnsureDirectory()
         {
             try
             {
@@ -46,7 +49,8 @@ namespace TSCustomLut
                 if (!File.Exists(readme))
                 {
                     File.WriteAllText(readme,
-                        "Drop custom 3D LUT files (.cube, 17/32/33/64) or 2D LUT PNGs (256x16, 1024x32, 64x64, 512x512) here.\r\n" +
+                        "Drop custom 3D LUT files (.cube) or 2D LUT PNGs (256x16, 1024x32, 64x64, 512x512) here.\r\n" +
+                        "This folder lives under BepInEx\\config\\TSCustomLut\\LUTs so your LUTs survive mod updates.\r\n" +
                         "Then press 'Reload' in the TSCustomLut menu (F4).\r\n");
                 }
             }
@@ -56,8 +60,41 @@ namespace TSCustomLut
             }
         }
 
+        private void MigrateLegacyLuts()
+        {
+            if (string.IsNullOrEmpty(_legacyLutDir) ||
+                string.Equals(Path.GetFullPath(_legacyLutDir), Path.GetFullPath(_lutDir), StringComparison.OrdinalIgnoreCase) ||
+                !Directory.Exists(_legacyLutDir))
+                return;
+
+            try
+            {
+                int migrated = 0;
+                foreach (string pattern in new[] { "*.cube", "*.png" })
+                {
+                    foreach (string src in Directory.GetFiles(_legacyLutDir, pattern, SearchOption.TopDirectoryOnly))
+                    {
+                        string fileName = Path.GetFileName(src);
+                        string dst = Path.Combine(_lutDir, fileName);
+                        if (!File.Exists(dst))
+                        {
+                            File.Copy(src, dst, false);
+                            migrated++;
+                        }
+                    }
+                }
+                if (migrated > 0)
+                    _log?.LogInfo($"Migrated {migrated} custom LUT file(s) from legacy plugins/LUTs to {_lutDir}.");
+            }
+            catch (Exception ex)
+            {
+                _log?.LogWarning($"Could not migrate legacy LUTs: {ex.Message}");
+            }
+        }
+
         public void Reload()
         {
+            EnsureDirectory();
             ClearTextures();
             _entries.Add(new LutEntry { Name = "None", DisplayLabel = "None", IsBuiltIn = true, Size = 0, Texture = null });
 

@@ -1,51 +1,64 @@
 # TSCustomLut
 
-> ⚠️ **Vibecoded Mod** — Built with AI in Google Antigravity. Open-source under the MIT License.  
-> ⚠️ **Vibecoded мод** — навайбкожен с помощью ИИ в Google Antigravity. Открытый исходный код под лицензией MIT.
+> ⚠️ **Vibecoded Mod** — Built with AI in Google Antigravity (MIT).  
+> ⚠️ **Vibecoded мод** — создан с ИИ в Google Antigravity (MIT).
 
-Client-side HDR tonemapping (**AgX**, **AgX Punchy**, **ACES Filmic**), GPU **Histogram Auto Exposure**, **3D Bilateral Grid Local Exposure**, **Indoor Darkening**, and custom **3D LUT** (`.cube` / `.png`) color grading for TaleSpire (BepInEx 5).  
-Клиентский мод для честного HDR-тонемаппинга (**AgX**, **AgX Punchy**, **ACES Filmic**), гистограммной **GPU-автоэкспозиции**, **3D Bilateral Grid локальной экспозиции**, **затемнения помещений** и кастомных **3D LUT** (`.cube` / `.png`) в TaleSpire (BepInEx 5).
+| Before (Vanilla TaleSpire) | After (TSCustomLut) |
+| :---: | :---: |
+| ![Before — Tavern Interior](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/before_tavern.jpg) | ![After — Tavern Interior](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/after_tavern.jpg) |
+| ![Before — Sunny Street](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/before_street.jpg) | ![After — Sunny Street](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/after_street.jpg) |
 
 ---
 
 ## English
 
+Client-side color grading, HDR tonemapping, and custom 3D LUT mod for **TaleSpire**.  
+**Completely removes TaleSpire's muddy blue-green tint in shadows** and makes lighting feel warm, deep, and cinematic — with **virtually zero FPS impact** (within statistical margin of error). Works great right out of the box.
+
 ### Features
-- **True HDR Tonemappers**: Switch between **AgX**, **AgX Punchy**, **ACES Filmic**, or **Vanilla** — runs directly inside TaleSpire's linear HDR post-processing pipeline (including Photo Mode & cutscenes) while preserving TaleSpire's **Atmosphere Settings → Exposure** slider for dark nights and pitch-black dungeons.
-- **GPU Histogram Auto Exposure**: Smooth eye adaptation with percentile trimming (ignores pitch-black cut edges and bright specular spikes) and separate **Bright / Dark** adaptation speeds.
-- **3D Bilateral Grid Local Exposure**: Edge-preserving shadow lift, highlight compression (while keeping torches, fireplaces, and magic glowing brightly), and **Detail Clarity** with zero halos.
-- **Indoor Darkening & Neutral Shadows**: Lightweight roof/ceiling detection that dims leaking ambient light inside roofed rooms and dungeons at any camera height while keeping torches bright, plus zero-cost cool cyan/swamp shadow neutralization compatible with TaleSpire atmospheres and weather mods.
-- **Custom 3D LUTs (`.cube` & `.png`)**: Drop `.cube` (including hybrid 1D+3D shaper LUTs) or `.png` LUTs (horizontal/vertical strips and `64×64` / `512×512` square grids/HaldCLUTs) into `LUTs/` and click **Reload** without restarting the game. Includes 5 built-in presets (*Dark Fantasy*, *Warm Candlelight*, *Cold North*, *Cinematic Teal & Orange*, *Noir*).
-- **Fine-Tuning & EN/RU UI**: Ready out of the box (**ACES Filmic**, Auto Exposure, Local Exposure, and Indoor Darkening enabled by default) with a compact dark panel, collapsible **Adv** drawers next to every feature, instant **Hold: Before** comparison, and a live **EN / RU** toggle right in the header (English by default).
+- **Neutral Shadows**: Cleans up the harsh cyan/swamp cast in dark stone, wood, and dungeons while keeping torches, foliage, water, and warm sunsets natural.
+- **HDR Tonemappers**: Choose between **ACES Filmic** (default), **AgX**, **AgX Punchy**, or **Vanilla** for softer highlights and richer shadows without losing TaleSpire's atmosphere exposure slider.
+- **Auto & Local Exposure**: Smoothly adapts brightness between sunlit outdoor maps and dark dungeons, lifting unreadable shadows while keeping firelight and spells glowing brightly.
+- **Indoor Darkening**: Detects roofed rooms and dungeons at any camera height and gently dims leaking outdoor light inside, while preserving warm torches and fireplaces.
+- **Custom 3D LUTs**: Includes 5 built-in looks (*Dark Fantasy*, *Warm Candlelight*, *Cold North*, *Cinematic Teal & Orange*, *Noir*) and supports your own `.cube` / `.png` LUT files stored safely in `BepInEx/config/TSCustomLut/LUTs/` (survives mod updates).
+- **Clean EN / RU Menu**: Compact dark UI with collapsible **Adv** panels, instant **Hold: Before** comparison, saved window position, and live **EN / RU** switching.
 
 ### Controls
-- **`F4`** — Open / close the `TSCustomLut` window (`Esc` closes the window). You can rebind the hotkey in your mod manager's **Config editor**.
+- **`F4`** — Open / close the `TSCustomLut` menu (`Esc` closes the menu). Rebindable via your mod manager's **Config editor**.
+- **Right-Click on any slider** — Reset that slider back to its default value.
 
 ### Installation
-- Install via **Gale** or **r2modman** directly from Thunderstore (or import the `.zip` from [GitHub Releases](https://github.com/G4ndja/TSCustomLut/releases) as a local mod).
-
-### Credits & License
-Built-in modding flag (`AppStateManager.UsingCodeInjection`) and `"Installed Mods:"` login screen registration are adapted from [SetInjectionFlag](https://github.com/TaleSpire-Modding/SetInjectionFlag) (`Barry Coding`, `HolloFox`, MIT). Full notices: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).  
-Licensed under the [MIT License](LICENSE).
+- Install via **Gale** or **r2modman** directly from Thunderstore, or import the `.zip` from [GitHub Releases](https://github.com/G4ndja/TSCustomLut/releases) as a local mod.
 
 ---
 
 ## Русский
 
+Клиентский мод для цветокоррекции, HDR-тонемаппинга и кастомных 3D LUT в **TaleSpire**.  
+**Полностью убирает неприятный болотно-голубой тинт в тенях**, делает свет и тени глубокими и кинематографичными и **практически не влияет на FPS** (на уровне статистической погрешности). Все основные функции настроены и включены сразу из коробки.
+
 ### Возможности
-- **Честные HDR-тонемапперы**: переключение между **AgX**, **AgX Punchy**, **ACES Filmic** и **Vanilla** — работает напрямую в линейном HDR-стеке TaleSpire (включая фоторежим и катсцены) и сохраняет работу игрового ползунка **Atmosphere Settings → Exposure** для тёмных ночей и подземелий.
-- **Гистограммная GPU-автоэкспозиция**: плавная адаптация яркости с отсечением процентилей (игнорирует чёрные края среза и резкие блики) и раздельной скоростью адаптации **на свет / в тень**.
-- **3D Bilateral Grid локальная экспозиция**: подъём глубоких теней и сжатие широких пересветов без ореолов вокруг факелов и крыш (с защитой яркого свечения огня и магии) + ползунок **Чёткость деталей**.
-- **Затемнение помещений и нейтральные тени**: лёгкое определение крыш и перекрытий на любой высоте камеры, приглушающее ambient в комнатах и данжах при сохранении ярких факелов, а также бесплатная по FPS нейтрализация сине-болотного тинта в тенях с полной совместимостью с атмосферами игры и погодными модами.
-- **Кастомные 3D LUT (`.cube` и `.png`)**: закиньте `.cube` (включая гибридные 1D+3D) или `.png` LUT (горизонтальные/вертикальные полосы и квадратные `64×64` / `512×512` сетки/HaldCLUT) в папку `LUTs/` и нажмите **Обновить** без перезапуска игры. Встроено 5 готовых пресетов (*Dark Fantasy*, *Warm Candlelight*, *Cold North*, *Cinematic Teal & Orange*, *Noir*).
-- **Тонкая настройка и языки `EN / RU`**: работает «из коробки» (**ACES Filmic**, автоэкспозиция, локальная экспозиция и затемнение помещений включены по умолчанию), компактное тёмное меню со сворачиваемыми вкладками **Доп** рядом с каждой функцией, мгновенная кнопка **Удерж.: До** и переключатель **EN / RU** в шапке окна (по умолчанию английский).
+- **Нейтральные тени**: убирает холодный болотно-голубой налёт с тёмного камня, дерева и подземелий, не затрагивая факелы, зелень, воду и тёплые закаты.
+- **HDR-тонемапперы**: выбор между **ACES Filmic** (по умолчанию), **AgX**, **AgX Punchy** и **Vanilla** — мягкие яркие света и глубокие тени с сохранением игрового ползунка экспозиции атмосферы.
+- **Авто и локальная экспозиция**: плавно подстраивает яркость между яркой улицей и тёмными данжами, вытягивая детали в тенях без приглушения факелов и магии.
+- **Затемнение помещений**: определяет комнаты под крышей и подземелья на любой высоте камеры, приглушая лишний уличный свет внутри и оставляя яркий свет от огня.
+- **Кастомные 3D LUT**: 5 встроенных пресетов (*Dark Fantasy*, *Warm Candlelight*, *Cold North*, *Cinematic Teal & Orange*, *Noir*) и поддержка ваших `.cube` / `.png` файлов в папке `BepInEx/config/TSCustomLut/LUTs/` (не удаляются при обновлении мода).
+- **Удобный интерфейс `EN / RU`**: компактное тёмное окно со скрытыми вкладками **Доп**, кнопкой мгновенного сравнения **Удерж.: До**, сохранением позиции и переключением языка в шапке.
 
 ### Управление
-- **`F4`** — открыть / закрыть окно `TSCustomLut` (`Esc` закрывает окно). Клавишу можно переназначить во вкладке **Config editor** менеджера модов.
+- **`F4`** — открыть / закрыть меню `TSCustomLut` (`Esc` закрывает меню). Клавишу можно переназначить в **Config editor** менеджера модов.
+- **ПКМ по любому ползунку** — сбросить конкретный параметр к значению по умолчанию.
 
 ### Установка
-- Установите мод через **Gale** или **r2modman** из Thunderstore (либо импортируйте `.zip` из [GitHub Releases](https://github.com/G4ndja/TSCustomLut/releases) как локальный мод).
+- Установите через **Gale** или **r2modman** из Thunderstore либо импортируйте `.zip` из [GitHub Releases](https://github.com/G4ndja/TSCustomLut/releases) как локальный мод.
 
-### Благодарности и лицензия
-Встроенная установка флага моддинга (`AppStateManager.UsingCodeInjection`) и отображение в списке `"Installed Mods:"` на экране входа реализованы по мотивам плагина [SetInjectionFlag](https://github.com/TaleSpire-Modding/SetInjectionFlag) (`Barry Coding`, `HolloFox`, MIT). Подробности: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).  
-Проект распространяется под лицензией [MIT](LICENSE).
+---
+
+### Credits, Open-Source Algorithms & License
+- **Modding Flag & Login Badge**: Adapted from [SetInjectionFlag](https://github.com/TaleSpire-Modding/SetInjectionFlag) (`Barry Coding`, `HolloFox`, MIT).
+- **AgX Tonemapper**: Based on Troy Sobotka's open-source [AgX](https://github.com/sobotka/AgX) / Blender 4.0 color transform.
+- **ACES Filmic**: Based on Stephen Hill's open [ACES RRT+ODT analytical fit](https://github.com/TheRealMJP/BakingLab/blob/master/BakingLab/ACES.hlsl) (MIT).
+- **Local Exposure**: Inspired by real-time [Bilateral Grid](https://groups.csail.mit.edu/graphics/bilagrid/) local tone mapping (Chen, Paris & Durand, MIT CSAIL).
+- **Auto Exposure**: Standard real-time log-luminance histogram eye adaptation with percentile trimming.
+
+Full legal notices: [THIRD-PARTY-NOTICES.md](https://github.com/G4ndja/TSCustomLut/blob/main/THIRD-PARTY-NOTICES.md) · Licensed under the **[MIT License](https://github.com/G4ndja/TSCustomLut/blob/main/LICENSE)**.

@@ -11,6 +11,7 @@ $Root = $PSScriptRoot
 $ModName = 'TSCustomLut'
 $Csproj = Join-Path $Root "$ModName.csproj"
 $ManifestPath = Join-Path $Root 'package\manifest.json'
+$ThunderstoreToml = Join-Path $Root 'thunderstore.toml'
 $PluginCs = Join-Path $Root 'src\LutPlugin.cs'
 $BundleOut = Join-Path $Root 'shader\tslut.bundle'
 
@@ -21,8 +22,14 @@ $manifest = Get-Content -LiteralPath $ManifestPath -Raw -Encoding UTF8 | Convert
 $pluginText = Get-Content -LiteralPath $PluginCs -Raw -Encoding UTF8
 if ($pluginText -notmatch 'PluginVersion\s*=\s*"([^"]+)"') { throw 'Could not parse PluginVersion.' }
 $pluginVer = $Matches[1]
-if ($Version -ne $manifest.version_number -or $Version -ne $pluginVer) {
-    throw "Version mismatch: csproj=$Version, manifest=$($manifest.version_number), plugin=$pluginVer"
+$tsVer = $Version
+if (Test-Path -LiteralPath $ThunderstoreToml) {
+    $tsText = Get-Content -LiteralPath $ThunderstoreToml -Raw -Encoding UTF8
+    if ($tsText -notmatch 'versionNumber\s*=\s*"([^"]+)"') { throw 'Could not parse thunderstore.toml versionNumber.' }
+    $tsVer = $Matches[1]
+}
+if ($Version -ne $manifest.version_number -or $Version -ne $pluginVer -or $Version -ne $tsVer) {
+    throw "Version mismatch: csproj=$Version, manifest=$($manifest.version_number), plugin=$pluginVer, thunderstore=$tsVer"
 }
 Write-Host "Building $ModName v$Version..." -ForegroundColor Cyan
 

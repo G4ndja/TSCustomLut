@@ -30,3 +30,14 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+---
+
+## Open-Source Shader & Color-Grading References
+
+TSCustomLut implements its own HLSL/Compute shaders inspired by the following open color-science and real-time graphics algorithms:
+
+- **AgX**: Troy Sobotka — [AgX](https://github.com/sobotka/AgX) / Blender 4.0 inset/outset display transform and polynomial contrast curve.
+- **ACES Filmic**: Stephen Hill / MJP — [BakingLab ACES.hlsl](https://github.com/TheRealMJP/BakingLab/blob/master/BakingLab/ACES.hlsl) (MIT License), analytical fit of the Academy Color Encoding System RRT + sRGB ODT.
+- **Bilateral Grid Local Tone Mapping**: Jiawen Chen, Sylvain Paris, Frédo Durand (MIT CSAIL) — *Real-Time Edge-Aware Image Processing with the Bilateral Grid* (SIGGRAPH 2007).
+- **Log-Luminance Histogram Auto Exposure**: Standard real-time GPU log2-luminance histogram eye adaptation with percentile trimming.
