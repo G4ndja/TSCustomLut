@@ -74,6 +74,7 @@ Shader "Hidden/TSCustomLut/ColorGrading"
             float _LocalDetail;
             float _IndoorDarken;
             float _IndoorTorchPreserve;
+            float _ShadowTintNeutralize;
             float _TSCustomLut_WriteLumaInAlpha;   // 1 when PPv2 FXAA (keepAlpha=false) expects perceptual luma in .a
 
             float3 LinearToSRGBCustom(float3 c)
@@ -284,6 +285,23 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                     col *= exp2(totalEv);
                 if (abs(_Temperature) > 0.0001 || abs(_Tint) > 0.0001)
                     col = ApplyWhiteBalance(col, _Temperature, _Tint);
+
+                // Clean up residual cool cyan/blue tint strictly in deep shadows (e.g. _SkyTexture Fresnel sheen & fog)
+                // without affecting pure green foliage, blue water/armor/spells, dusk skies, or warm torchlight.
+                if (_ShadowTintNeutralize > 0.001)
+                {
+                    float sLuma = dot(col, float3(0.2126, 0.7152, 0.0722));
+                    float shadowMask = isVanilla
+                        ? (1.0 - smoothstep(0.015, 0.12, sLuma))
+                        : (1.0 - smoothstep(0.008, 0.09, sLuma));
+                    float blueExcess = max(0.0, col.b - col.r);
+                    float coolExcess = min((col.g * 0.35 + col.b * 0.65) - col.r, blueExcess * 1.25);
+                    float maxCh = max(col.r, max(col.g, col.b));
+                    float coolRatio = saturate(coolExcess / max(maxCh, 1e-4));
+                    float coolMask = smoothstep(0.06, 0.38, coolRatio);
+                    float neutralize = saturate(_ShadowTintNeutralize * shadowMask * coolMask);
+                    col = lerp(col, sLuma.xxx, neutralize);
+                }
 
                 // 2. HDR Tonemapping + Display-Space Grading (IEC sRGB consistent for both AgX & ACES)
                 bool needPostGrade = (abs(_Contrast - 1.0) > 0.001) ||

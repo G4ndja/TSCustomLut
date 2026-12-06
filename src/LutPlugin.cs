@@ -10,11 +10,12 @@ using UnityEngine.UI;
 namespace TSCustomLut
 {
     [BepInPlugin(PluginGuid, PluginName, PluginVersion)]
+    [DefaultExecutionOrder(500)]
     public sealed class LutPlugin : BaseUnityPlugin
     {
         public const string PluginGuid = "com.g4ndja.tscustomlut";
         public const string PluginName = "TSCustomLut";
-        public const string PluginVersion = "0.11.1";
+        public const string PluginVersion = "0.12.0";
 
         private const float ConfigSaveDebounceSeconds = 0.4f;
 
@@ -44,6 +45,9 @@ namespace TSCustomLut
         private ConfigEntry<bool> _cfgIndoorEnabled;
         private ConfigEntry<float> _cfgIndoorDarkenEv;
         private ConfigEntry<float> _cfgIndoorTorchPreserve;
+        private ConfigEntry<bool> _cfgShadowTintEnabled;
+        private ConfigEntry<float> _cfgAmbientNeutralizeStrength;
+        private ConfigEntry<float> _cfgShadowTintStrength;
         private ConfigEntry<string> _cfgLanguage;
 
         private LutState _state;
@@ -51,6 +55,7 @@ namespace TSCustomLut
         private LutRenderer _renderer;
         private LutWindow _window;
         private LoginModBadge _loginBadge;
+        private AmbientRestoreHook _restoreHook;
         private LutEntry _activeLut;
 
         private bool _configDirty;
@@ -74,6 +79,8 @@ namespace TSCustomLut
             _loader = new LutLoader(pluginDir, Logger);
             _activeLut = _loader.FindByName(_state.SelectedLutName);
             _renderer = new LutRenderer(Logger);
+            _restoreHook = gameObject.AddComponent<AmbientRestoreHook>();
+            _restoreHook.Init(_renderer.RestoreEnvironmentBeforeUpdate);
             _window = new LutWindow(_state, _loader, SaveStateToConfig, ReloadLuts);
 
             useGUILayout = false;
@@ -109,6 +116,9 @@ namespace TSCustomLut
             _cfgIndoorEnabled = Config.Bind("Exposure", "IndoorDarkening", true, "Darken ambient light inside roofed buildings and dungeons while preserving torches/fireplaces.");
             _cfgIndoorDarkenEv = Config.Bind("Exposure", "IndoorDarkenEv", 0.75f, new ConfigDescription("Indoor ambient darkening strength in EV.", new AcceptableValueRange<float>(0f, 2f)));
             _cfgIndoorTorchPreserve = Config.Bind("Exposure", "IndoorTorchPreserve", 0.75f, new ConfigDescription("How strongly bright torches/fireplaces resist indoor darkening.", new AcceptableValueRange<float>(0f, 1f)));
+            _cfgShadowTintEnabled = Config.Bind("Exposure", "NeutralShadows", true, "Neutralize TaleSpire's cool cyan/blue-swamp cast in shadows while preserving warm skies and torches.");
+            _cfgAmbientNeutralizeStrength = Config.Bind("Exposure", "AmbientNeutralizeStrength", 0.75f, new ConfigDescription("Strength of cool-tint neutralization on RenderSettings ambient/fog/indoor reflections (set 0 for shader-only mode).", new AcceptableValueRange<float>(0f, 1f)));
+            _cfgShadowTintStrength = Config.Bind("Exposure", "ShadowTintStrength", 0.45f, new ConfigDescription("Strength of shader-level cool-tint cleanup in dark shadows (sky specular & residual fog).", new AcceptableValueRange<float>(0f, 1f)));
         }
 
         private void ApplyConfigToState()
@@ -141,6 +151,9 @@ namespace TSCustomLut
             _state.IndoorDarkeningEnabled = _cfgIndoorEnabled.Value;
             _state.IndoorDarkenEv = Mathf.Clamp(_cfgIndoorDarkenEv.Value, 0f, 2f);
             _state.IndoorTorchPreserve = Mathf.Clamp01(_cfgIndoorTorchPreserve.Value);
+            _state.ShadowTintEnabled = _cfgShadowTintEnabled.Value;
+            _state.AmbientNeutralizeStrength = Mathf.Clamp01(_cfgAmbientNeutralizeStrength.Value);
+            _state.ShadowTintStrength = Mathf.Clamp01(_cfgShadowTintStrength.Value);
             _state.Language = string.Equals(_cfgLanguage.Value, "RU", StringComparison.OrdinalIgnoreCase) ? "RU" : "EN";
 
             if (_loader != null)
@@ -186,6 +199,9 @@ namespace TSCustomLut
                 _cfgIndoorEnabled.Value = _state.IndoorDarkeningEnabled;
                 _cfgIndoorDarkenEv.Value = _state.IndoorDarkenEv;
                 _cfgIndoorTorchPreserve.Value = _state.IndoorTorchPreserve;
+                _cfgShadowTintEnabled.Value = _state.ShadowTintEnabled;
+                _cfgAmbientNeutralizeStrength.Value = _state.AmbientNeutralizeStrength;
+                _cfgShadowTintStrength.Value = _state.ShadowTintStrength;
                 _cfgLanguage.Value = _state.Language;
             }
             finally
@@ -283,10 +299,20 @@ namespace TSCustomLut
             return (mainCam != null && mainCam.allowHDR) ? mainCam : null;
         }
 
+        private void OnDisable()
+        {
+            _renderer?.RestoreEnvironmentBeforeUpdate();
+        }
+
         private void OnDestroy()
         {
             Config.SettingChanged -= OnConfigSettingChanged;
             FlushConfigIfNeeded(true);
+            if (_restoreHook != null)
+            {
+                Destroy(_restoreHook);
+                _restoreHook = null;
+            }
             _renderer?.Dispose();
             _loader?.Dispose();
             _window?.Dispose();

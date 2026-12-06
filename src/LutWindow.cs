@@ -56,6 +56,7 @@ namespace TSCustomLut
         private bool _advAutoExp;
         private bool _advLocalExp;
         private bool _advIndoor;
+        private bool _advShadowTint;
 
         // UI textures (created once, destroyed in Dispose)
         private Texture2D _texWindow;
@@ -134,12 +135,13 @@ namespace TSCustomLut
 
             EnsureStyles();
 
-            // Exact compact default height (~538px, zero scrollbar when collapsed) expanding cleanly with open Adv drawers
-            float desiredHeight = 538f;
+            // Exact compact default height (~566px, zero scrollbar when collapsed) expanding cleanly with open Adv drawers
+            float desiredHeight = 566f;
             if (_advTonemapper) desiredHeight += 122f;
             if (_advAutoExp) desiredHeight += 162f;
             if (_advLocalExp) desiredHeight += 80f;
             if (_advIndoor) desiredHeight += 60f;
+            if (_advShadowTint) desiredHeight += 60f;
 
             float maxHeight = Mathf.Max(320f, Screen.height - 60f);
             _windowRect.height = Mathf.Min(desiredHeight, maxHeight);
@@ -338,6 +340,30 @@ namespace TSCustomLut
                 GUILayout.BeginVertical(_subCardStyle);
                 changed |= DrawSlider(16, T("Indoor Darken", "Затемнение (EV)"), ref _state.IndoorDarkenEv, 0f, 2f, "0.00");
                 changed |= DrawSlider(17, T("Torch Preserve", "Сохранение огней"), ref _state.IndoorTorchPreserve, 0f, 1f, "P0");
+                GUILayout.EndVertical();
+            }
+
+            GUILayout.Space(4f);
+
+            // Row 4: Neutral Shadows (ambient + shadow cool-tint cleanup) + Adv
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button(
+                _state.ShadowTintEnabled ? T("Neutral Shadows: ON", "Нейтр. тени: ВКЛ") : T("Neutral Shadows: OFF", "Нейтр. тени: ВЫКЛ"),
+                _state.ShadowTintEnabled ? _btnSelectedStyle : _btnStyle, OptH24))
+            {
+                _state.ShadowTintEnabled = !_state.ShadowTintEnabled;
+                changed = true;
+            }
+            GUILayout.Space(4f);
+            DrawAdvToggle(ref _advShadowTint, OptAdvBtn);
+            GUILayout.EndHorizontal();
+
+            if (_advShadowTint)
+            {
+                GUILayout.Space(3f);
+                GUILayout.BeginVertical(_subCardStyle);
+                changed |= DrawSlider(19, T("Ambient Fix", "Фикс ambient"), ref _state.AmbientNeutralizeStrength, 0f, 1f, "P0");
+                changed |= DrawSlider(20, T("Shadow Tint", "Тинт в тенях"), ref _state.ShadowTintStrength, 0f, 1f, "P0");
                 GUILayout.EndVertical();
             }
             GUILayout.EndVertical();

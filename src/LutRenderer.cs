@@ -79,6 +79,7 @@ namespace TSCustomLut
         private static readonly int IdLocalDetail = Shader.PropertyToID("_LocalDetail");
         private static readonly int IdIndoorDarken = Shader.PropertyToID("_IndoorDarken");
         private static readonly int IdIndoorTorchPreserve = Shader.PropertyToID("_IndoorTorchPreserve");
+        private static readonly int IdShadowTintNeutralize = Shader.PropertyToID("_ShadowTintNeutralize");
         private static readonly int IdWriteLumaInAlpha = Shader.PropertyToID("_TSCustomLut_WriteLumaInAlpha");
 
         // Namespaced global shader IDs to avoid any collision with sibling graphics mods
@@ -139,6 +140,7 @@ namespace TSCustomLut
         private readonly ManualLogSource _log;
         private readonly int[] _lumaSizeParam = new int[2];
         private readonly IndoorDetector _indoorDetector = new IndoorDetector();
+        private readonly AmbientNeutralizer _ambientNeutralizer = new AmbientNeutralizer();
         private AssetBundle _bundle;
         private Material _material;
 
@@ -202,6 +204,8 @@ namespace TSCustomLut
         public bool IsShaderReady => _material != null;
         internal bool IsReadyForPPv2 => _material != null && _usingPPv2;
         internal Camera TargetCamera => _cachedCamera;
+
+        public void RestoreEnvironmentBeforeUpdate() => _ambientNeutralizer.Restore();
 
         public LutRenderer(ManualLogSource log)
         {
@@ -818,6 +822,7 @@ namespace TSCustomLut
                 // Full disable / missing camera: reset state cleanly
                 _needsInitialSnap = true;
                 _indoorDetector.Reset();
+                _ambientNeutralizer.Restore();
                 state.CurrentIndoorFactor = 0f;
                 DetachFallback();
                 return;
@@ -825,13 +830,17 @@ namespace TSCustomLut
 
             if (!active)
             {
-                // Hold: Before -> temporarily bypass grading WITHOUT resetting adaptation or indoor smoothing
+                // Hold: Before -> temporarily bypass grading & ambient neutralize WITHOUT resetting adaptation or indoor smoothing
+                _ambientNeutralizer.Restore();
                 DetachFallback();
                 return;
             }
 
-            float indoorFactor = _indoorDetector.Update(cam, state.IndoorDarkeningEnabled);
+            bool needIndoor = state.IndoorDarkeningEnabled ||
+                (state.ShadowTintEnabled && (state.AmbientNeutralizeStrength > 0.001f || state.ShadowTintStrength > 0.001f));
+            float indoorFactor = _indoorDetector.Update(cam, needIndoor);
             state.CurrentIndoorFactor = indoorFactor;
+            _ambientNeutralizer.Apply(state.ShadowTintEnabled, state.AmbientNeutralizeStrength, indoorFactor);
 
             bool prevNeedHistogram = _needHistogram;
             _needHistogram = state.AutoExposureEnabled || state.LocalExposureEnabled;
@@ -885,6 +894,10 @@ namespace TSCustomLut
             _material.SetFloat(IdLocalDetail, state.LocalDetail);
             _material.SetFloat(IdIndoorDarken, state.IndoorDarkeningEnabled ? indoorFactor * state.IndoorDarkenEv : 0f);
             _material.SetFloat(IdIndoorTorchPreserve, state.IndoorTorchPreserve);
+            float shaderNeutralize = state.ShadowTintEnabled
+                ? Mathf.Clamp01(state.ShadowTintStrength * (0.85f + 0.30f * indoorFactor))
+                : 0f;
+            _material.SetFloat(IdShadowTintNeutralize, shaderNeutralize);
 
             // Set per-camera-varying toggles strictly as shader globals (never on _material, which overrides globals)
             Shader.SetGlobalFloat(IdLocalExpEnabled, state.LocalExposureEnabled ? 1f : 0f);
@@ -956,6 +969,7 @@ namespace TSCustomLut
         {
             if (ActiveInstance == this) ActiveInstance = null;
             _usingPPv2 = false;
+            _ambientNeutralizer.Restore();
             _indoorDetector.Dispose();
             DetachFallback();
             ReleaseComputeResources();

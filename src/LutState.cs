@@ -42,6 +42,10 @@ namespace TSCustomLut
         public float IndoorTorchPreserve = 0.75f;
         public float CurrentIndoorFactor = 0.0f;
 
+        public bool ShadowTintEnabled = true;
+        public float AmbientNeutralizeStrength = 0.75f;
+        public float ShadowTintStrength = 0.45f;
+
         public bool BeforeHold = false;
         public string Language = "EN";
 
@@ -66,6 +70,8 @@ namespace TSCustomLut
             LocalDetail = 1.0f;
             IndoorDarkenEv = 0.75f;
             IndoorTorchPreserve = 0.75f;
+            AmbientNeutralizeStrength = 0.75f;
+            ShadowTintStrength = 0.45f;
         }
     }
 }
