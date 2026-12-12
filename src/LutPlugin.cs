@@ -108,11 +108,11 @@ namespace TSCustomLut
             _cfgSaturation = Config.Bind("Grading", "Saturation", 1.0f, new ConfigDescription("Saturation multiplier.", new AcceptableValueRange<float>(0f, 2f)));
             _cfgGamma = Config.Bind("Grading", "Gamma", 1.0f, new ConfigDescription("Gamma correction.", new AcceptableValueRange<float>(0.5f, 1.8f)));
             _cfgAutoExp = Config.Bind("Exposure", "AutoExposure", true, "Enable 64-bin GPU log-luminance histogram eye adaptation (auto exposure).");
-            _cfgAutoExpSpeedBright = Config.Bind("Exposure", "AutoExposureSpeedBright", 3.0f, new ConfigDescription("Eye adaptation speed when moving dark -> bright.", new AcceptableValueRange<float>(0.3f, 8f)));
-            _cfgAutoExpSpeedDark = Config.Bind("Exposure", "AutoExposureSpeedDark", 1.2f, new ConfigDescription("Eye adaptation speed when moving bright -> dark.", new AcceptableValueRange<float>(0.2f, 6f)));
-            _cfgAutoExpLowPct = Config.Bind("Exposure", "AutoExposureLowPercentile", 0.15f, new ConfigDescription("Histogram lower percentile cutoff (ignores darkest pixels).", new AcceptableValueRange<float>(0f, 0.85f)));
-            _cfgAutoExpHighPct = Config.Bind("Exposure", "AutoExposureHighPercentile", 0.85f, new ConfigDescription("Histogram upper percentile cutoff (ignores brightest highlights).", new AcceptableValueRange<float>(0.15f, 1f)));
-            _cfgAutoExpBias = Config.Bind("Exposure", "AutoExposureBias", 0.0f, new ConfigDescription("Auto exposure target brightness bias (EV).", new AcceptableValueRange<float>(-1.5f, 1.5f)));
+            _cfgAutoExpSpeedBright = Config.Bind("Exposure", "AutoExposureSpeedBright", 3.0f, new ConfigDescription("Shared auto/local adaptation speed when moving dark -> bright.", new AcceptableValueRange<float>(0.3f, 8f)));
+            _cfgAutoExpSpeedDark = Config.Bind("Exposure", "AutoExposureSpeedDark", 1.2f, new ConfigDescription("Shared auto/local adaptation speed when moving bright -> dark.", new AcceptableValueRange<float>(0.2f, 6f)));
+            _cfgAutoExpLowPct = Config.Bind("Exposure", "AutoExposureLowPercentile", 0.15f, new ConfigDescription("Shared auto/local histogram lower percentile cutoff (ignores darkest pixels).", new AcceptableValueRange<float>(0f, 0.85f)));
+            _cfgAutoExpHighPct = Config.Bind("Exposure", "AutoExposureHighPercentile", 0.85f, new ConfigDescription("Shared auto/local histogram upper percentile cutoff (ignores brightest highlights).", new AcceptableValueRange<float>(0.15f, 1f)));
+            _cfgAutoExpBias = Config.Bind("Exposure", "AutoExposureBias", 0.0f, new ConfigDescription("Auto exposure compensation in EV, applied before the min/max limits.", new AcceptableValueRange<float>(-1.5f, 1.5f)));
             _cfgAutoExpMinEv = Config.Bind("Exposure", "AutoExposureMinEv", -1.2f, new ConfigDescription("Minimum auto exposure EV offset.", new AcceptableValueRange<float>(-3f, 0f)));
             _cfgAutoExpMaxEv = Config.Bind("Exposure", "AutoExposureMaxEv", 0.65f, new ConfigDescription("Maximum auto exposure EV offset.", new AcceptableValueRange<float>(0f, 2f)));
             _cfgLocalExp = Config.Bind("Exposure", "LocalExposure", true, "Enable 3D Bilateral Grid local exposure (shadow lift / highlight compression).");

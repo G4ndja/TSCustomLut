@@ -168,6 +168,8 @@ namespace TSCustomLut
         private PostProcessLayer _cachedPpLayer;
         private readonly HdrPipeline _pipeline;
         private readonly bool _halfSupported;
+        private readonly bool _lumaSupported;
+        private bool _fragmentUnavailable;
         private LutState _state;
         private float _nextProbe;
         private bool _registrationWarning;
@@ -199,6 +201,7 @@ namespace TSCustomLut
             _log = log;
             _halfSupported = SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.ARGBHalf) &&
                 QualitySettings.activeColorSpace == ColorSpace.Linear;
+            _lumaSupported = SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.RHalf);
             _pipeline = new HdrPipeline(log);
             LoadShader();
             ActiveInstance = this;
@@ -241,19 +244,23 @@ namespace TSCustomLut
                 }
 
                 _material = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
-                TryInitComputeHistogram();
-                TryInitBilateralGrid();
+                if (_lumaSupported) TryInitComputeHistogram();
+                if (_useComputeHistogram) TryInitBilateralGrid();
                 InitFallbackBuffers();
             }
             catch (Exception ex)
             {
+                if (_material != null) Object.Destroy(_material);
+                _material = null;
                 _log?.LogError($"Failed to initialize TSCustomLut shader: {ex}");
             }
         }
 
         private void TryInitComputeHistogram()
         {
-            if (!SystemInfo.supportsComputeShaders)
+            if (!SystemInfo.supportsComputeShaders ||
+                !SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.RFloat) ||
+                !SystemInfo.SupportsRandomWriteOnRenderTextureFormat(RenderTextureFormat.RFloat))
             {
                 _log?.LogInfo("Compute shaders unsupported; using fragment fallback for Auto Exposure.");
                 return;
@@ -289,7 +296,9 @@ namespace TSCustomLut
 
         private void TryInitBilateralGrid()
         {
-            if (!SystemInfo.supportsComputeShaders || !SystemInfo.supports3DTextures)
+            if (!SystemInfo.supports3DTextures || !SystemInfo.supports3DRenderTextures ||
+                !SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.RGFloat) ||
+                !SystemInfo.SupportsRandomWriteOnRenderTextureFormat(RenderTextureFormat.RGFloat))
                 return;
 
             try
@@ -335,24 +344,18 @@ namespace TSCustomLut
                 wrapMode = TextureWrapMode.Clamp,
                 hideFlags = HideFlags.HideAndDontSave
             };
-            rt.Create();
-            return rt;
+            return CreateChecked(rt);
         }
 
         private void InitFallbackBuffers()
         {
-            _adaptedPrev = CreateClearedAdaptationRT(RenderTextureFormat.RHalf, false);
-            _adaptedCur = CreateClearedAdaptationRT(RenderTextureFormat.RHalf, false);
-
             _fallbackCmdSimple = new CommandBuffer { name = "TSCustomLut.FallbackSimple" };
             _fallbackCmdSimple.SetGlobalFloat(IdWriteLumaInAlpha, 0f);
             _fallbackCmdSimple.SetGlobalFloat(IdLocalExpEnabled, 0f);
-            _fallbackCmdSimple.GetTemporaryRT(IdTempRT, -1, -1, 0, FilterMode.Bilinear, RenderTextureFormat.DefaultHDR);
+            _fallbackCmdSimple.GetTemporaryRT(IdTempRT, -1, -1, 0, FilterMode.Bilinear, _halfSupported ? RenderTextureFormat.ARGBHalf : RenderTextureFormat.Default);
             _fallbackCmdSimple.Blit(BuiltinRenderTextureType.CameraTarget, IdTempRT);
             _fallbackCmdSimple.Blit(IdTempRT, BuiltinRenderTextureType.CameraTarget, _material, 0);
             _fallbackCmdSimple.ReleaseTemporaryRT(IdTempRT);
-
-            RebuildFallbackExposureCmd();
         }
 
         private void RebuildFallbackExposureCmd()
@@ -364,7 +367,7 @@ namespace TSCustomLut
             _fallbackCmdExposure?.Dispose();
             _fallbackCmdExposure = new CommandBuffer { name = "TSCustomLut.FallbackExposure" };
             _fallbackCmdExposure.SetGlobalFloat(IdWriteLumaInAlpha, 0f);
-            _fallbackCmdExposure.GetTemporaryRT(IdTempRT, -1, -1, 0, FilterMode.Bilinear, RenderTextureFormat.DefaultHDR);
+            _fallbackCmdExposure.GetTemporaryRT(IdTempRT, -1, -1, 0, FilterMode.Bilinear, _halfSupported ? RenderTextureFormat.ARGBHalf : RenderTextureFormat.Default);
             _fallbackCmdExposure.Blit(BuiltinRenderTextureType.CameraTarget, IdTempRT);
             AppendFragmentExposurePasses(_fallbackCmdExposure, IdTempRT, 128, 72);
             _fallbackCmdExposure.Blit(IdTempRT, BuiltinRenderTextureType.CameraTarget, _material, 0);
@@ -380,57 +383,106 @@ namespace TSCustomLut
             }
         }
 
+        private static RenderTexture CreateChecked(RenderTexture rt)
+        {
+            try
+            {
+                if (!rt.Create() || !rt.IsCreated())
+                    throw new InvalidOperationException($"Cannot create {rt.dimension} {rt.format} render target.");
+                return rt;
+            }
+            catch
+            {
+                rt.Release();
+                Object.Destroy(rt);
+                throw;
+            }
+        }
+
         private static RenderTexture CreateClearedAdaptationRT(RenderTextureFormat format, bool randomWrite)
         {
-            var rt = new RenderTexture(1, 1, 0, format)
+            var rt = CreateChecked(new RenderTexture(1, 1, 0, format)
             {
                 filterMode = FilterMode.Point,
                 wrapMode = TextureWrapMode.Clamp,
                 enableRandomWrite = randomWrite,
                 hideFlags = HideFlags.HideAndDontSave
-            };
-            rt.Create();
+            });
             var prev = RenderTexture.active;
-            RenderTexture.active = rt;
-            GL.Clear(false, true, new Color(-2.35f, -2.35f, -2.35f, 1f));
-            RenderTexture.active = prev;
-            return rt;
+            try
+            {
+                RenderTexture.active = rt;
+                GL.Clear(false, true, new Color(-2.35f, -2.35f, -2.35f, 1f));
+                return rt;
+            }
+            catch
+            {
+                Object.Destroy(rt);
+                throw;
+            }
+            finally { RenderTexture.active = prev; }
         }
 
-        private void EnsureAdaptationResources(bool ppv2Ready)
+        private bool EnsureAdaptationResources(bool ppv2Ready)
         {
-            if (_useComputeHistogram && ppv2Ready)
+            if (!_lumaSupported) return false;
+            if (_useComputeHistogram && ppv2Ready && (_adaptedUavRT == null || !_adaptedUavRT.IsCreated()))
             {
-                if (_adaptedUavRT == null || !_adaptedUavRT.IsCreated())
+                try
                 {
-                    if (_adaptedUavRT != null) { _adaptedUavRT.Release(); Object.Destroy(_adaptedUavRT); }
+                    if (_adaptedUavRT != null) Object.Destroy(_adaptedUavRT);
+                    _adaptedUavRT = null;
                     _adaptedUavRT = CreateClearedAdaptationRT(RenderTextureFormat.RFloat, true);
-                    _adaptedStateBuffer?.SetData(InitialAdaptedState);
+                    _adaptedStateBuffer.SetData(InitialAdaptedState);
                     _needsInitialSnap = true;
                 }
-            }
-            else
-            {
-                if (_adaptedPrev == null || !_adaptedPrev.IsCreated() ||
-                    _adaptedCur == null || !_adaptedCur.IsCreated())
+                catch (Exception ex)
                 {
-                    if (_adaptedPrev != null) { _adaptedPrev.Release(); Object.Destroy(_adaptedPrev); }
-                    if (_adaptedCur != null) { _adaptedCur.Release(); Object.Destroy(_adaptedCur); }
+                    _log?.LogWarning($"Histogram unavailable. Using fragment metering. {ex.Message}");
+                    ReleaseComputeResources();
+                    ReleaseBilateralResources();
+                }
+            }
+
+            if (!_useComputeHistogram || !ppv2Ready)
+            {
+                if (_fragmentUnavailable) return false;
+                if (_adaptedPrev != null && _adaptedPrev.IsCreated() && _adaptedCur != null && _adaptedCur.IsCreated())
+                    return true;
+                try
+                {
+                    if (_adaptedPrev != null) Object.Destroy(_adaptedPrev);
+                    if (_adaptedCur != null) Object.Destroy(_adaptedCur);
+                    _adaptedPrev = _adaptedCur = null;
                     _adaptedPrev = CreateClearedAdaptationRT(RenderTextureFormat.RHalf, false);
                     _adaptedCur = CreateClearedAdaptationRT(RenderTextureFormat.RHalf, false);
                     RebuildFallbackExposureCmd();
                     _needsInitialSnap = true;
                 }
+                catch (Exception ex)
+                {
+                    _log?.LogWarning($"Fragment metering unavailable. Using manual exposure. {ex.Message}");
+                    _fragmentUnavailable = true;
+                    return false;
+                }
+                return true;
             }
 
-            if (_needLocalBlur && _useBilateralGrid && ppv2Ready)
+            if (_needLocalBlur && _useBilateralGrid && (_bilateralGridRT == null || !_bilateralGridRT.IsCreated()))
             {
-                if (_bilateralGridRT == null || !_bilateralGridRT.IsCreated())
+                try
                 {
-                    if (_bilateralGridRT != null) { _bilateralGridRT.Release(); Object.Destroy(_bilateralGridRT); }
+                    if (_bilateralGridRT != null) Object.Destroy(_bilateralGridRT);
+                    _bilateralGridRT = null;
                     _bilateralGridRT = CreateBilateralGridRT();
                 }
+                catch (Exception ex)
+                {
+                    _log?.LogWarning($"Bilateral grid unavailable. Using 2D local exposure. {ex.Message}");
+                    ReleaseBilateralResources();
+                }
             }
+            return true;
         }
 
         private void DispatchBilateralGrid(CommandBuffer cmd, int lumaW, int lumaH)
@@ -747,6 +799,12 @@ namespace TSCustomLut
 
             _state = state;
             _prepared = false;
+            if (state.ResetHistory)
+            {
+                state.ResetHistory = false;
+                _needsInitialSnap = true;
+                _indoorDetector.Reset();
+            }
             if (!IsShaderReady || cam == null || !cam.isActiveAndEnabled || !state.Enabled)
             {
                 Suspend();
@@ -755,6 +813,7 @@ namespace TSCustomLut
             if (state.BeforeHold)
             {
                 _usingPPv2 = false;
+                state.Path = GradingPath.Inactive;
                 _indoorDetector.CancelPendingCycle();
                 _ambientNeutralizer.Restore();
                 DetachFallback();
@@ -783,12 +842,13 @@ namespace TSCustomLut
             _ambientNeutralizer.Apply(state.ShadowTintEnabled, state.AmbientNeutralizeStrength, indoorFactor);
 
             bool prevNeedHistogram = _needHistogram;
-            _needHistogram = state.AutoExposureEnabled || state.LocalExposureEnabled;
             _needLocalBlur = state.LocalExposureEnabled;
-            if (_needHistogram && !prevNeedHistogram)
-                _needsInitialSnap = true;
-            if (_needHistogram)
-                EnsureAdaptationResources(ppv2Ready);
+            _needHistogram = (state.AutoExposureEnabled || _needLocalBlur) && EnsureAdaptationResources(ppv2Ready);
+            _needLocalBlur &= _needHistogram;
+            if (_needHistogram && !prevNeedHistogram) _needsInitialSnap = true;
+            state.HistogramAvailable = ppv2Ready && _useComputeHistogram;
+            state.LocalGridAvailable = state.HistogramAvailable && _useBilateralGrid;
+            state.MeterAvailable = _lumaSupported && (state.HistogramAvailable || !_fragmentUnavailable);
 
             if (ppv2Ready)
             {
@@ -823,7 +883,9 @@ namespace TSCustomLut
             _material.SetFloat(IdSaturation, state.Saturation);
             _material.SetFloat(IdGamma, state.Gamma);
 
-            _material.SetFloat(IdAutoExpEnabled, state.AutoExposureEnabled ? 1f : 0f);
+            bool nativeMeter = !ppv2Ready && _cachedPpLayer != null && _cachedPpLayer.isActiveAndEnabled &&
+                _cachedPpLayer.haveBundlesBeenInited && _cachedPpLayer.GetSettings<AutoExposure>().enabled.value;
+            _material.SetFloat(IdAutoExpEnabled, OwnsExposure && !nativeMeter ? 1f : 0f);
             _material.SetFloat(IdAutoExpMinEv, state.AutoExposureMinEv);
             _material.SetFloat(IdAutoExpMaxEv, state.AutoExposureMaxEv);
             _material.SetFloat(IdAutoExpBias, state.AutoExposureBias);
@@ -839,7 +901,7 @@ namespace TSCustomLut
             _material.SetFloat(IdShadowTintNeutralize, shaderNeutralize);
 
             // Set per-camera-varying toggles strictly as shader globals (never on _material, which overrides globals)
-            Shader.SetGlobalFloat(IdLocalExpEnabled, state.LocalExposureEnabled ? 1f : 0f);
+            Shader.SetGlobalFloat(IdLocalExpEnabled, _needLocalBlur ? 1f : 0f);
             Shader.SetGlobalFloat(IdWriteLumaInAlpha, 0f);
 
             // Fallback fragment Pass 3 parameters

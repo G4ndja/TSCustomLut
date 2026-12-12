@@ -136,8 +136,8 @@ namespace TSCustomLut
         {
             float desiredHeight = 566f;
             if (_advTonemapper) desiredHeight += 122f;
-            if (_advAutoExp) desiredHeight += 162f;
-            if (_advLocalExp) desiredHeight += 80f;
+            if (_advAutoExp) desiredHeight += _state.HistogramAvailable ? 184f : 144f;
+            if (_advLocalExp) desiredHeight += 100f;
             if (_advIndoor) desiredHeight += 60f;
             if (_advShadowTint) desiredHeight += 60f;
             float maxHeight = Mathf.Max(320f, Screen.height - 60f);
@@ -261,11 +261,19 @@ namespace TSCustomLut
             // Card 2: HDR Tonemapper + Exposure + Collapsible Advanced Color Grading
             GUILayout.BeginVertical(_cardStyle);
             GUILayout.BeginHorizontal();
-            GUILayout.Label(T("HDR Tonemapper", "HDR Тонемаппер"), _sectionTitleStyle, OptH20);
+            string title = _state.Path switch
+            {
+                GradingPath.Hdr => T("HDR Tonemapper", "HDR Тонемаппер"),
+                GradingPath.Vanilla => T("Vanilla grading", "Цвет игры"),
+                GradingPath.Display => T("LDR fallback", "Резервный LDR"),
+                _ => T("Tonemapper", "Тонемаппер")
+            };
+            GUILayout.Label(title, _sectionTitleStyle, OptH20);
             GUILayout.FlexibleSpace();
             if (GUILayout.Button(T("Reset All", "Сброс всех"), _smallBtnStyle, OptH20))
             {
                 _state.ResetGrading();
+                _lutScroll = Vector2.zero;
                 changed = true;
             }
             GUILayout.Space(3f);
@@ -306,7 +314,10 @@ namespace TSCustomLut
 
             // Card 3: Exposure Pipeline (Auto / Local / Indoor) — each with its own Advanced drawer right next to it
             GUILayout.BeginVertical(_cardStyle);
-            GUILayout.Label(T("Smart Exposure", "Умная экспозиция"), _sectionTitleStyle, OptH18);
+            GUILayout.Label(_state.MeterAvailable ? T("Smart Exposure", "Умная экспозиция")
+                : T("Meter unavailable • Manual EV", "Замер недоступен • Ручной EV"), _sectionTitleStyle, OptH18);
+            bool controlsEnabled = GUI.enabled;
+            GUI.enabled = controlsEnabled && _state.MeterAvailable;
             GUILayout.Space(4f);
 
             // Row 1: Auto Exposure + Adv
@@ -327,22 +338,28 @@ namespace TSCustomLut
                 GUILayout.Space(3f);
                 GUILayout.BeginVertical(_subCardStyle);
                 changed |= DrawSlider(6, T("Auto Bias (EV)", "Смещение авто"), ref _state.AutoExposureBias, -1.5f, 1.5f, 0.0f, "+0.0;-0.0;0.0");
-                changed |= DrawSlider(7, T("Speed Bright", "Скор. на свет"), ref _state.AutoExposureSpeedBright, 0.3f, 8f, 3.0f, "0.0");
-                changed |= DrawSlider(8, T("Speed Dark", "Скор. в тень"), ref _state.AutoExposureSpeedDark, 0.2f, 6f, 1.2f, "0.0");
-                if (DrawSlider(9, T("Hist Low %", "Нижн. отсечка"), ref _state.AutoExposureLowPct, 0f, 0.85f, 0.15f, "P0"))
-                {
-                    if (_state.AutoExposureHighPct < _state.AutoExposureLowPct + 0.05f)
-                        _state.AutoExposureHighPct = Mathf.Min(1f, _state.AutoExposureLowPct + 0.05f);
-                    changed = true;
-                }
-                if (DrawSlider(10, T("Hist High %", "Верхн. отсечка"), ref _state.AutoExposureHighPct, 0.15f, 1f, 0.85f, "P0"))
-                {
-                    if (_state.AutoExposureLowPct > _state.AutoExposureHighPct - 0.05f)
-                        _state.AutoExposureLowPct = Mathf.Max(0f, _state.AutoExposureHighPct - 0.05f);
-                    changed = true;
-                }
                 changed |= DrawSlider(11, T("Min EV", "Мин. EV"), ref _state.AutoExposureMinEv, -3f, 0f, -1.2f, "+0.0;-0.0;0.0");
                 changed |= DrawSlider(12, T("Max EV", "Макс. EV"), ref _state.AutoExposureMaxEv, 0f, 2f, 0.65f, "+0.0;-0.0;0.0");
+                GUILayout.Label(_state.HistogramAvailable
+                    ? T("Auto + Local metering · Histogram", "Замер авто и локальной · Гистограмма")
+                    : T("Auto + Local metering · 16 samples", "Замер авто и локальной · 16 проб"), _statusMutedStyle, OptH18);
+                changed |= DrawSlider(7, T("Speed Bright", "Скор. на свет"), ref _state.AutoExposureSpeedBright, 0.3f, 8f, 3.0f, "0.0");
+                changed |= DrawSlider(8, T("Speed Dark", "Скор. в тень"), ref _state.AutoExposureSpeedDark, 0.2f, 6f, 1.2f, "0.0");
+                if (_state.HistogramAvailable)
+                {
+                    if (DrawSlider(9, T("Hist Low %", "Нижн. отсечка"), ref _state.AutoExposureLowPct, 0f, 0.85f, 0.15f, "P0"))
+                    {
+                        if (_state.AutoExposureHighPct < _state.AutoExposureLowPct + 0.05f)
+                            _state.AutoExposureHighPct = Mathf.Min(1f, _state.AutoExposureLowPct + 0.05f);
+                        changed = true;
+                    }
+                    if (DrawSlider(10, T("Hist High %", "Верхн. отсечка"), ref _state.AutoExposureHighPct, 0.15f, 1f, 0.85f, "P0"))
+                    {
+                        if (_state.AutoExposureLowPct > _state.AutoExposureHighPct - 0.05f)
+                            _state.AutoExposureLowPct = Mathf.Max(0f, _state.AutoExposureHighPct - 0.05f);
+                        changed = true;
+                    }
+                }
                 GUILayout.EndVertical();
             }
 
@@ -365,13 +382,18 @@ namespace TSCustomLut
             {
                 GUILayout.Space(3f);
                 GUILayout.BeginVertical(_subCardStyle);
+                GUILayout.Label(_state.LocalGridAvailable ? T("Bilateral grid", "Билатеральная сетка")
+                    : T("2D blur", "Двумерное размытие"), _statusMutedStyle, OptH18);
                 changed |= DrawSlider(13, T("Shadow Lift", "Подъём теней"), ref _state.LocalShadowLift, 0f, 1f, 0.45f, "P0");
                 changed |= DrawSlider(14, T("Highlight Comp.", "Сжатие светов"), ref _state.LocalHighlightCompress, 0f, 1f, 0.40f, "P0");
-                changed |= DrawSlider(15, T("Detail Clarity", "Чёткость деталей"), ref _state.LocalDetail, 0.5f, 1.5f, 1.0f, "0.00");
+                if (_state.LocalGridAvailable)
+                    changed |= DrawSlider(15, T("Detail Clarity", "Чёткость деталей"), ref _state.LocalDetail, 0.5f, 1.5f, 1.0f, "0.00");
                 GUILayout.EndVertical();
             }
 
             GUILayout.Space(4f);
+
+            GUI.enabled = controlsEnabled;
 
             // Row 3: Indoor Darkening + live status + Adv
             GUILayout.BeginHorizontal();

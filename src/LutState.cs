@@ -13,6 +13,10 @@ namespace TSCustomLut
     internal sealed class LutState
     {
         public GradingPath Path;
+        public bool HistogramAvailable = true;
+        public bool LocalGridAvailable = true;
+        public bool MeterAvailable = true;
+        public bool ResetHistory;
         public bool Enabled = true;
         public TonemapperMode Tonemapper = TonemapperMode.ACESFilmic;
 
@@ -56,6 +60,14 @@ namespace TSCustomLut
 
         public void ResetGrading()
         {
+            Enabled = true;
+            Tonemapper = TonemapperMode.ACESFilmic;
+            SelectedLutName = "None";
+            AutoExposureEnabled = true;
+            LocalExposureEnabled = true;
+            IndoorDarkeningEnabled = true;
+            ShadowTintEnabled = true;
+            ResetHistory = true;
             Exposure = 0.0f;
             Temperature = 0.0f;
             Tint = 0.0f;
