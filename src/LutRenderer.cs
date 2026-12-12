@@ -719,9 +719,12 @@ namespace TSCustomLut
 
         internal bool OwnsExposure => _needHistogram && _state.AutoExposureEnabled;
 
-        internal void BeginGrade(PostProcessRenderContext context, bool hdr, bool nativeGrading, bool nativeExposure)
+        internal void BeginGrade(PostProcessRenderContext context, bool hdr, bool nativeGrading, bool nativeExposure,
+            bool canOverrideExposure = true)
         {
             _prepared = true;
+            bool customExposure = OwnsExposure && (canOverrideExposure || !nativeExposure);
+            _material.SetFloat(IdAutoExpEnabled, customExposure ? 1f : 0f);
             bool vanilla = !hdr;
             if (!_hasTonemapHistory || vanilla != _lastWasVanilla)
             {
@@ -734,15 +737,15 @@ namespace TSCustomLut
             _state.Path = hdr ? GradingPath.Hdr : _state.Tonemapper == TonemapperMode.Vanilla
                 ? GradingPath.Vanilla : GradingPath.Display;
             if (!_reported || _lastPath != _state.Path || _lastSource != context.sourceFormat ||
-                _lastExposure != nativeExposure || _lastGrading != nativeGrading || _lastOwnsExposure != OwnsExposure)
+                _lastExposure != nativeExposure || _lastGrading != nativeGrading || _lastOwnsExposure != customExposure)
             {
                 var rt = _cachedCamera.targetTexture;
-                _log?.LogInfo($"Camera={_cachedCamera.name}, allowHDR={_cachedCamera.allowHDR}, target={(rt ? rt.graphicsFormat.ToString() : "screen")}, PPv2={context.sourceFormat}, path={_state.Path}, native grading={nativeGrading && !hdr}, native AE={nativeExposure && !OwnsExposure}, custom AE={OwnsExposure}.");
+                _log?.LogInfo($"Camera={_cachedCamera.name}, allowHDR={_cachedCamera.allowHDR}, target={(rt ? rt.graphicsFormat.ToString() : "screen")}, PPv2={context.sourceFormat}, path={_state.Path}, native grading={nativeGrading && !hdr}, native AE={nativeExposure && !customExposure}, custom AE={customExposure}.");
                 _lastPath = _state.Path;
                 _lastSource = context.sourceFormat;
                 _lastExposure = nativeExposure;
                 _lastGrading = nativeGrading;
-                _lastOwnsExposure = OwnsExposure;
+                _lastOwnsExposure = customExposure;
                 _reported = true;
             }
         }
@@ -753,9 +756,7 @@ namespace TSCustomLut
             {
                 // Hook missing or another mod bypassed RenderBuiltins. Native grading still owns the image.
                 BeginGrade(context, false, _cachedPpLayer.GetSettings<ColorGrading>().enabled.value,
-                    _cachedPpLayer.GetSettings<AutoExposure>().enabled.value);
-                if (_cachedPpLayer.GetSettings<AutoExposure>().enabled.value)
-                    _material.SetFloat(IdAutoExpEnabled, 0f);
+                    _cachedPpLayer.GetSettings<AutoExposure>().enabled.value, canOverrideExposure: false);
             }
             _prepared = false;
             RenderIntoCommandBuffer(context.command, context.source, context.destination, context.width, context.height,
@@ -779,10 +780,10 @@ namespace TSCustomLut
             }
         }
 
-        private void CheckBoardChanged()
+        private void CheckBoardChanged(Camera cam)
         {
             Guid currentBoard = Guid.Empty;
-            if (BoardSessionManager.HasInstance && BoardSessionManager.InBoard && BoardSessionManager.CurrentBoardInfo.IsValid)
+            if (cam != null && BoardSessionManager.HasInstance && BoardSessionManager.InBoard && BoardSessionManager.CurrentBoardInfo.IsValid)
                 currentBoard = (Guid)BoardSessionManager.CurrentBoardInfo.Id.Value;
 
             if (currentBoard != _lastBoardId)
@@ -795,7 +796,7 @@ namespace TSCustomLut
 
         public void Sync(Camera cam, LutState state, LutEntry activeLut)
         {
-            CheckBoardChanged();
+            CheckBoardChanged(cam);
 
             _state = state;
             _prepared = false;
@@ -883,9 +884,12 @@ namespace TSCustomLut
             _material.SetFloat(IdSaturation, state.Saturation);
             _material.SetFloat(IdGamma, state.Gamma);
 
-            bool nativeMeter = !ppv2Ready && _cachedPpLayer != null && _cachedPpLayer.isActiveAndEnabled &&
-                _cachedPpLayer.haveBundlesBeenInited && _cachedPpLayer.GetSettings<AutoExposure>().enabled.value;
-            _material.SetFloat(IdAutoExpEnabled, OwnsExposure && !nativeMeter ? 1f : 0f);
+            if (!ppv2Ready)
+            {
+                bool nativeMeter = _cachedPpLayer != null && _cachedPpLayer.isActiveAndEnabled &&
+                    _cachedPpLayer.haveBundlesBeenInited && _cachedPpLayer.GetSettings<AutoExposure>().enabled.value;
+                _material.SetFloat(IdAutoExpEnabled, OwnsExposure && !nativeMeter ? 1f : 0f);
+            }
             _material.SetFloat(IdAutoExpMinEv, state.AutoExposureMinEv);
             _material.SetFloat(IdAutoExpMaxEv, state.AutoExposureMaxEv);
             _material.SetFloat(IdAutoExpBias, state.AutoExposureBias);

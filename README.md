@@ -13,7 +13,7 @@
 ## English
 
 Client-side color grading, HDR tonemapping, and custom 3D LUT mod for **TaleSpire**.  
-**Completely removes TaleSpire's muddy blue-green tint in shadows** and makes lighting feel warm, deep, and cinematic — with **virtually zero FPS impact** (within statistical margin of error). Works great right out of the box.
+The **HDR Tonemapper** heading confirms that the board camera is using the HDR path. **Vanilla** keeps the game's own grading. If you see **LDR fallback**, the mod can adjust the displayed image, but it cannot recover clipped highlights.
 
 ### Features
 - **Neutral Shadows**: Cleans up the harsh cyan/swamp cast in dark stone, wood, and dungeons while keeping torches, foliage, water, and warm sunsets natural.
@@ -25,6 +25,7 @@ Client-side color grading, HDR tonemapping, and custom 3D LUT mod for **TaleSpir
 
 ### Controls
 - **`F4`** — Open / close the `TSCustomLut` menu (`Esc` closes the menu). Rebindable via your mod manager's **Config editor**.
+- **Reset All** restores the default image settings and deselects the LUT. Your LUT files stay in place.
 - **Right-Click on any slider** — Reset that slider back to its default value.
 
 ### Installation
@@ -35,7 +36,7 @@ Client-side color grading, HDR tonemapping, and custom 3D LUT mod for **TaleSpir
 ## Русский
 
 Клиентский мод для цветокоррекции, HDR-тонемаппинга и кастомных 3D LUT в **TaleSpire**.  
-**Полностью убирает неприятный болотно-голубой тинт в тенях**, делает свет и тени глубокими и кинематографичными и **практически не влияет на FPS** (на уровне статистической погрешности). Все основные функции настроены и включены сразу из коробки.
+Заголовок **HDR Тонемаппер** означает, что мод обрабатывает изображение камеры доски в HDR. В режиме **Vanilla** сохраняется цветокоррекция игры. При надписи **Резервный LDR** мод корректирует готовое изображение и не может восстановить уже потерянные детали в светах.
 
 ### Возможности
 - **Нейтральные тени**: убирает холодный болотно-голубой налёт с тёмного камня, дерева и подземелий, не затрагивая факелы, зелень, воду и тёплые закаты.
@@ -47,6 +48,7 @@ Client-side color grading, HDR tonemapping, and custom 3D LUT mod for **TaleSpir
 
 ### Управление
 - **`F4`** — открыть / закрыть меню `TSCustomLut` (`Esc` закрывает меню). Клавишу можно переназначить в **Config editor** менеджера модов.
+- **Сброс всех** возвращает исходные настройки изображения и снимает выбор LUT. Файлы LUT остаются на диске.
 - **ПКМ по любому ползунку** — сбросить конкретный параметр к значению по умолчанию.
 
 ### Установка
