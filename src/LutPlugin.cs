@@ -15,7 +15,7 @@ namespace TSCustomLut
     {
         public const string PluginGuid = "com.g4ndja.tscustomlut";
         public const string PluginName = "TSCustomLut";
-        public const string PluginVersion = "1.0.0";
+        public const string PluginVersion = "1.0.1";
 
         private const float ConfigSaveDebounceSeconds = 0.4f;
 
@@ -304,7 +304,8 @@ namespace TSCustomLut
         private static Camera TryGetBoardCamera()
         {
             // Never hook Login / Main Menu LDR cameras outside an active board
-            if (!BoardSessionManager.HasInstance || !BoardSessionManager.InBoard)
+            if (!BoardSessionManager.HasInstance || !BoardSessionManager.InBoard ||
+                BoardSessionManager.BoardPresentation == null || !BoardSessionManager.CurrentBoardInfo.IsValid)
                 return null;
 
             if (CameraController.HasInstance)
@@ -320,7 +321,7 @@ namespace TSCustomLut
         private void OnDisable()
         {
             if (_window != null) _window.IsOpen = false;
-            _renderer?.RestoreEnvironmentBeforeUpdate();
+            _renderer?.Suspend();
         }
 
         private void OnDestroy()

@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
+using UnityEngine.Experimental.Rendering;
 using System.Linq.Expressions;
 using System.Reflection;
 using BepInEx.Logging;
@@ -10,12 +12,8 @@ using Object = UnityEngine.Object;
 
 namespace TSCustomLut
 {
-    /// <summary>
-    /// Post-Processing Stack v2 AfterStack effect so TSCustomLut executes directly on
-    /// TaleSpire's unclamped Linear HDR buffer (after Bloom/TAA/AO/DoF, before FinalPass).
-    /// Runs on all active PPv2 cameras (including Photo Mode / cutscenes) so secondary cameras
-    /// never receive raw untonemapped HDR while only TargetCamera updates temporal adaptation state.
-    /// </summary>
+    // A single board camera owns the grade and its adaptation history. Photo capture
+    // reads the same scene texture. Unrelated cameras keep their native PPv2 stack.
     [Serializable]
     [PostProcess(typeof(TSCustomLutEffectRenderer), PostProcessEvent.AfterStack, "TSCustomLut/ColorGrading", false)]
     public sealed class TSCustomLutEffect : PostProcessEffectSettings
@@ -23,7 +21,7 @@ namespace TSCustomLut
         public override bool IsEnabledAndSupported(PostProcessRenderContext context)
         {
             var r = LutRenderer.ActiveInstance;
-            return enabled.value && r != null && r.IsReadyForPPv2 && !context.isSceneView;
+            return r != null && r.CanRender(context);
         }
     }
 
@@ -32,14 +30,10 @@ namespace TSCustomLut
         public override void Render(PostProcessRenderContext context)
         {
             var renderer = LutRenderer.ActiveInstance;
-            if (renderer == null || !renderer.IsReadyForPPv2)
-            {
+            if (renderer != null && renderer.CanRender(context))
+                renderer.RenderGrade(context);
+            else
                 context.command.Blit(context.source, context.destination);
-                return;
-            }
-            bool isPrimary = context.camera == renderer.TargetCamera;
-            bool writeLumaAlpha = renderer.ShouldWriteFxaaLumaInAlpha(context);
-            renderer.RenderIntoCommandBuffer(context.command, context.source, context.destination, context.width, context.height, isPrimary, writeLumaAlpha);
         }
     }
 
@@ -116,14 +110,8 @@ namespace TSCustomLut
         private static readonly Vector4 BlurV2 = new Vector4(0f, 3.0f, 0f, 0f);
         private static readonly float[] InitialAdaptedState = { -2.35f };
 
-        private static readonly MethodInfo ReloadBaseTypesMethod =
-            typeof(PostProcessManager).GetMethod("ReloadBaseTypes", BindingFlags.Instance | BindingFlags.NonPublic);
-        private static readonly FieldInfo HaveBundlesInitedField =
-            typeof(PostProcessLayer).GetField("<haveBundlesBeenInited>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic);
         private static readonly FieldInfo LayerBundlesField =
             typeof(PostProcessLayer).GetField("m_Bundles", BindingFlags.Instance | BindingFlags.NonPublic);
-        private static readonly MethodInfo BundleReleaseMethod =
-            typeof(PostProcessBundle).GetMethod("Release", BindingFlags.Instance | BindingFlags.NonPublic);
         private static readonly Func<AtmosphereManager, AtmosphereApplier> GetApplier = BuildFieldGetter<AtmosphereManager, AtmosphereApplier>("_applier");
         private static readonly Func<AtmosphereApplier, float> GetCurrentExposure = BuildFieldGetter<AtmosphereApplier, float>("_currentExposure");
 
@@ -162,7 +150,6 @@ namespace TSCustomLut
         private int _kernelGridBlurY = -1;
         private int _kernelGridBlurZ = -1;
         private bool _useBilateralGrid;
-        private bool _bilateralPopulated;
         private ComputeBuffer _gridRawBuffer;
         private ComputeBuffer _gridPingBuffer;
         private ComputeBuffer _gridPongBuffer;
@@ -179,11 +166,16 @@ namespace TSCustomLut
         // Cached camera & board state (zero per-frame GetComponent / reflection)
         private Camera _cachedCamera;
         private PostProcessLayer _cachedPpLayer;
-        private bool _cachedLayerHasBundle;
-        private bool _cachedLayerWasEnabled;
-        private int _lastVolumeMask;
-        private int _lastAllCamerasCount;
-        private Camera[] _allCamerasBuf = new Camera[16];
+        private readonly HdrPipeline _pipeline;
+        private readonly bool _halfSupported;
+        private LutState _state;
+        private float _nextProbe;
+        private bool _registrationWarning;
+        private bool _prepared;
+        private bool _reported;
+        private GradingPath _lastPath;
+        private RenderTextureFormat _lastSource;
+        private bool _lastExposure, _lastGrading, _lastOwnsExposure;
         private Guid _lastBoardId;
         private bool _usingPPv2;
 
@@ -198,37 +190,18 @@ namespace TSCustomLut
         private float _adaptFactorBright;
         private float _adaptFactorDark;
 
-        private GameObject _volumeGo;
-        private PostProcessVolume _lutVolume;
-        private PostProcessProfile _lutProfile;
-        private PostProcessVolume _vanillaKillVolume;
-        private PostProcessProfile _vanillaKillProfile;
-
         public bool IsShaderReady => _material != null;
-        internal bool IsReadyForPPv2 => _material != null && _usingPPv2;
-        internal Camera TargetCamera => _cachedCamera;
 
         public void RestoreEnvironmentBeforeUpdate() => _ambientNeutralizer.Restore();
 
         public LutRenderer(ManualLogSource log)
         {
             _log = log;
-            ActiveInstance = this;
-            RegisterWithPPv2Manager();
+            _halfSupported = SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.ARGBHalf) &&
+                QualitySettings.activeColorSpace == ColorSpace.Linear;
+            _pipeline = new HdrPipeline(log);
             LoadShader();
-            CreateVolumes();
-        }
-
-        private void RegisterWithPPv2Manager()
-        {
-            try
-            {
-                ReloadBaseTypesMethod?.Invoke(PostProcessManager.instance, null);
-            }
-            catch (Exception ex)
-            {
-                _log?.LogWarning($"PostProcessManager.ReloadBaseTypes failed (will fall back if needed): {ex.Message}");
-            }
+            ActiveInstance = this;
         }
 
         private void LoadShader()
@@ -456,7 +429,6 @@ namespace TSCustomLut
                 {
                     if (_bilateralGridRT != null) { _bilateralGridRT.Release(); Object.Destroy(_bilateralGridRT); }
                     _bilateralGridRT = CreateBilateralGridRT();
-                    _bilateralPopulated = false;
                 }
             }
         }
@@ -489,7 +461,6 @@ namespace TSCustomLut
             cmd.SetComputeTextureParam(_bilateralCs, _kernelGridBlurZ, IdBilateralGridUAV, _bilateralGridRT);
             cmd.DispatchCompute(_bilateralCs, _kernelGridBlurZ, gx, gy, 1);
 
-            _bilateralPopulated = true;
             cmd.SetGlobalTexture(IdBilateralGridTex, _bilateralGridRT);
         }
 
@@ -525,29 +496,17 @@ namespace TSCustomLut
         {
             if (context.antialiasing != PostProcessLayer.Antialiasing.FastApproximateAntialiasing)
                 return false;
-            var layer = (context.camera == _cachedCamera) ? _cachedPpLayer : context.camera?.GetComponent<PostProcessLayer>();
-            return layer == null || !layer.fastApproximateAntialiasing.keepAlpha;
+            return !_cachedPpLayer.fastApproximateAntialiasing.keepAlpha &&
+                GraphicsFormatUtility.HasAlphaChannel(GraphicsFormatUtility.GetGraphicsFormat(context.sourceFormat, RenderTextureReadWrite.Default));
         }
 
-        internal void RenderIntoCommandBuffer(CommandBuffer cmd, RenderTargetIdentifier source, RenderTargetIdentifier destination, int width, int height, bool isPrimaryCamera, bool writeLumaInAlpha)
+        private void RenderIntoCommandBuffer(CommandBuffer cmd, RenderTargetIdentifier source, RenderTargetIdentifier destination,
+            int width, int height, bool writeLumaInAlpha)
         {
             cmd.SetGlobalFloat(IdWriteLumaInAlpha, writeLumaInAlpha ? 1f : 0f);
-
-            // Secondary PPv2 cameras (Photo Mode, cutscenes, previews): apply Pass 0 grading using current
-            // adapted state without overwriting the main board camera's temporal adaptation buffers.
-            if (!isPrimaryCamera || !_needHistogram)
+            if (!_needHistogram)
             {
-                if (_useComputeHistogram && _adaptedUavRT != null)
-                    cmd.SetGlobalTexture(IdAdaptedLumaTex, _adaptedUavRT);
-                else if (_adaptedCur != null)
-                    cmd.SetGlobalTexture(IdAdaptedLumaTex, _adaptedCur);
-
-                bool canUseGrid = _needLocalBlur && _useBilateralGrid && _bilateralPopulated && _bilateralGridRT != null;
-                if (canUseGrid)
-                    cmd.SetGlobalTexture(IdBilateralGridTex, _bilateralGridRT);
-
-                // Strictly global uniform (never set on _material) so secondary cameras cleanly override it
-                cmd.SetGlobalFloat(IdLocalExpEnabled, canUseGrid ? 1f : 0f);
+                cmd.SetGlobalFloat(IdLocalExpEnabled, 0f);
                 cmd.Blit(source, destination, _material, 0);
                 return;
             }
@@ -621,179 +580,151 @@ namespace TSCustomLut
             }
         }
 
-        private void CreateVolumes()
-        {
-            try
-            {
-                _volumeGo = new GameObject("TSCustomLut_PostProcessVolumes") { hideFlags = HideFlags.HideAndDontSave };
-                Object.DontDestroyOnLoad(_volumeGo);
-
-                _lutProfile = ScriptableObject.CreateInstance<PostProcessProfile>();
-                _lutProfile.hideFlags = HideFlags.HideAndDontSave;
-                var lutFx = _lutProfile.AddSettings<TSCustomLutEffect>();
-                lutFx.enabled.Override(true);
-
-                _lutVolume = _volumeGo.AddComponent<PostProcessVolume>();
-                _lutVolume.isGlobal = true;
-                _lutVolume.priority = 9998f;
-                _lutVolume.weight = 0f;
-                _lutVolume.sharedProfile = _lutProfile;
-
-                _vanillaKillProfile = ScriptableObject.CreateInstance<PostProcessProfile>();
-                _vanillaKillProfile.hideFlags = HideFlags.HideAndDontSave;
-                var cg = _vanillaKillProfile.AddSettings<ColorGrading>();
-                cg.enabled.Override(false);
-
-                _vanillaKillVolume = _volumeGo.AddComponent<PostProcessVolume>();
-                _vanillaKillVolume.isGlobal = true;
-                _vanillaKillVolume.priority = 9999f;
-                _vanillaKillVolume.weight = 0f;
-                _vanillaKillVolume.sharedProfile = _vanillaKillProfile;
-            }
-            catch (Exception ex)
-            {
-                _log?.LogWarning($"Could not create PPv2 volumes: {ex.Message}");
-            }
-        }
-
+        // PPv2 discovers the effect by its attribute. Older layers that predate the
+        // plugin get only our own bundle; never release/reinitialize other effects.
         private bool EnsureCameraPPv2Ready(Camera cam)
         {
             if (cam != _cachedCamera)
             {
                 _cachedCamera = cam;
-                _cachedPpLayer = cam != null ? cam.GetComponent<PostProcessLayer>() : null;
-                _cachedLayerHasBundle = false;
-                _cachedLayerWasEnabled = false;
-                _lastVolumeMask = 0;
-                _lastAllCamerasCount = -1;
+                _cachedPpLayer = null;
+                _nextProbe = 0f;
                 _needsInitialSnap = true;
+                _reported = false;
             }
 
-            if (_cachedPpLayer == null || !_cachedPpLayer.isActiveAndEnabled)
+            if (_cachedPpLayer == null)
             {
-                _cachedLayerWasEnabled = false;
-                return false;
+                if (Time.unscaledTime < _nextProbe) return false;
+                _cachedPpLayer = cam.GetComponent<PostProcessLayer>();
+                if (_cachedPpLayer == null)
+                {
+                    _nextProbe = Time.unscaledTime + 0.5f;
+                    return false;
+                }
             }
-
-            if (!_cachedLayerWasEnabled || !_cachedLayerHasBundle)
-            {
-                _cachedLayerWasEnabled = true;
-                EnsureBundleRegistered(_cachedPpLayer);
-                _cachedLayerHasBundle = HasBundle(_cachedPpLayer);
-                SyncVolumeLayer(_cachedPpLayer);
-            }
-            else if (_cachedPpLayer.volumeLayer.value != _lastVolumeMask)
-            {
-                SyncVolumeLayer(_cachedPpLayer);
-            }
-
-            // Ensure active secondary PPv2 cameras (Photo Mode, cutscenes) also have TSCustomLutEffect registered
-            // so _vanillaKillVolume never strips their vanilla ColorGrading without replacing it.
-            int camCount = Camera.allCamerasCount;
-            if (camCount != _lastAllCamerasCount)
-            {
-                _lastAllCamerasCount = camCount;
-                RegisterOnOtherPPv2Cameras(camCount);
-            }
-
-            return _cachedLayerHasBundle;
-        }
-
-        private static bool HasBundle(PostProcessLayer layer)
-        {
-            if (layer == null) return false;
-            if (LayerBundlesField?.GetValue(layer) is System.Collections.Generic.Dictionary<Type, PostProcessBundle> bundles)
-                return bundles.ContainsKey(typeof(TSCustomLutEffect));
-            return false;
-        }
-
-        private void RegisterOnOtherPPv2Cameras(int camCount)
-        {
-            if (camCount <= 0) return;
-            if (_allCamerasBuf.Length < camCount)
-                _allCamerasBuf = new Camera[camCount];
-            int filled = Camera.GetAllCameras(_allCamerasBuf);
-            for (int i = 0; i < filled; i++)
-            {
-                Camera c = _allCamerasBuf[i];
-                _allCamerasBuf[i] = null;
-                if (c == null || c == _cachedCamera || !c.isActiveAndEnabled) continue;
-                var layer = c.GetComponent<PostProcessLayer>();
-                if (layer != null && layer.isActiveAndEnabled && !HasBundle(layer))
-                    EnsureBundleRegistered(layer);
-            }
-        }
-
-        private void EnsureBundleRegistered(PostProcessLayer layer)
-        {
+            var layer = _cachedPpLayer;
+            if (!LayerUsable(layer)) return false;
+            if (HasEffect(layer)) return true;
+            if (Time.unscaledTime < _nextProbe) return false;
+            _nextProbe = Time.unscaledTime + 5f;
             try
             {
-                if (layer == null || !layer.isActiveAndEnabled || HasBundle(layer)) return;
-
-                // Only reload PostProcessManager base types if TSCustomLutEffect isn't already registered
-                if (!PostProcessManager.instance.settingsTypes.ContainsKey(typeof(TSCustomLutEffect)))
-                    ReloadBaseTypesMethod?.Invoke(PostProcessManager.instance, null);
-
-                // Release previous bundles cleanly before re-initializing so renderers don't leak
-                if (BundleReleaseMethod != null && LayerBundlesField?.GetValue(layer) is System.Collections.Generic.Dictionary<Type, PostProcessBundle> oldBundles)
+                if (LayerBundlesField?.GetValue(layer) is not Dictionary<Type, PostProcessBundle> bundles ||
+                    !layer.sortedBundles.TryGetValue(PostProcessEvent.AfterStack, out var list)) return false;
+                var type = typeof(TSCustomLutEffect);
+                if (!bundles.TryGetValue(type, out var bundle))
                 {
-                    foreach (var kv in oldBundles)
+                    var ctor = typeof(PostProcessBundle).GetConstructor(BindingFlags.NonPublic | BindingFlags.Instance,
+                        null, new[] { typeof(PostProcessEffectSettings) }, null);
+                    if (ctor == null) throw new MissingMethodException("PostProcessBundle constructor");
+                    var effect = ScriptableObject.CreateInstance<TSCustomLutEffect>();
+                    try
                     {
-                        if (kv.Value != null)
-                            BundleReleaseMethod.Invoke(kv.Value, null);
+                        bundle = (PostProcessBundle)ctor.Invoke(new object[] { effect });
+                        bundles.Add(type, bundle);
+                    }
+                    catch
+                    {
+                        Object.Destroy(effect);
+                        throw;
                     }
                 }
-
-                HaveBundlesInitedField?.SetValue(layer, false);
-                layer.InitBundles();
-                if (HasBundle(layer))
-                    _log?.LogInfo($"Registered TSCustomLut HDR AfterStack effect on PostProcessLayer ({layer.gameObject.name}).");
+                list.Add(new PostProcessLayer.SerializedBundleRef { assemblyQualifiedName = type.AssemblyQualifiedName, bundle = bundle });
+                return true;
             }
             catch (Exception ex)
             {
-                _log?.LogWarning($"Could not register AfterStack bundle on PostProcessLayer: {ex.Message}");
+                if (!_registrationWarning) _log?.LogWarning($"Cannot register PPv2 AfterStack effect: {ex.Message}");
+                _registrationWarning = true;
+                return false;
             }
         }
 
-        private void SyncVolumeLayer(PostProcessLayer layer)
+        private static bool LayerUsable(PostProcessLayer layer) =>
+            layer != null && layer.isActiveAndEnabled && layer.haveBundlesBeenInited &&
+            !layer.breakBeforeColorGrading && layer.volumeLayer.value != 0 && layer.sortedBundles != null;
+
+        private static bool HasEffect(PostProcessLayer layer)
         {
-            if (_volumeGo == null) return;
-            int mask = layer.volumeLayer.value;
-            _lastVolumeMask = mask;
-            if (mask == 0) return;
+            if (!layer.sortedBundles.TryGetValue(PostProcessEvent.AfterStack, out var list)) return false;
+            for (int i = 0; i < list.Count; i++)
+                if (list[i]?.bundle?.settings is TSCustomLutEffect) return true;
+            return false;
+        }
 
-            // Prefer TaleSpire's PostProcess layer (30) when included in the camera's volumeLayer mask
-            int chosenLayer = -1;
-            if ((mask & (1 << 30)) != 0)
-            {
-                chosenLayer = 30;
-            }
-            else
-            {
-                for (int i = 0; i < 32; i++)
-                {
-                    if ((mask & (1 << i)) != 0)
-                    {
-                        chosenLayer = i;
-                        break;
-                    }
-                }
-            }
+        internal bool CanRender(PostProcessRenderContext context) =>
+            _usingPPv2 && IsShaderReady && !context.isSceneView && context.camera == _cachedCamera &&
+            LayerUsable(_cachedPpLayer);
 
-            if (chosenLayer >= 0 && _volumeGo.layer != chosenLayer)
+        internal bool CanGrade(PostProcessLayer layer, PostProcessRenderContext context) =>
+            layer == _cachedPpLayer && CanRender(context) && HasEffect(layer);
+
+        internal bool WantsHdr(PostProcessLayer layer) =>
+            _usingPPv2 && _pipeline.Installed && _halfSupported && layer == _cachedPpLayer &&
+            _state.Tonemapper != TonemapperMode.Vanilla && _cachedCamera != null && _cachedCamera.allowHDR &&
+            LayerUsable(layer) && HasEffect(layer);
+
+        internal bool OwnsExposure => _needHistogram && _state.AutoExposureEnabled;
+
+        internal void BeginGrade(PostProcessRenderContext context, bool hdr, bool nativeGrading, bool nativeExposure)
+        {
+            _prepared = true;
+            bool vanilla = !hdr;
+            if (!_hasTonemapHistory || vanilla != _lastWasVanilla)
             {
-                _volumeGo.layer = chosenLayer;
-                // Synchronously re-register volumes on the new layer in PostProcessManager (prevents 1-frame vanilla flash)
-                ReRegisterVolume(_lutVolume);
-                ReRegisterVolume(_vanillaKillVolume);
+                _hasTonemapHistory = true;
+                _lastWasVanilla = vanilla;
+                _needsInitialSnap = true;
+            }
+            _material.SetInt(IdTonemapper, hdr ? (int)_state.Tonemapper : 0);
+            _material.SetFloat(IdAtmosphereExposure, hdr ? ReadAtmosphereExposure() : 1f);
+            _state.Path = hdr ? GradingPath.Hdr : _state.Tonemapper == TonemapperMode.Vanilla
+                ? GradingPath.Vanilla : GradingPath.Display;
+            if (!_reported || _lastPath != _state.Path || _lastSource != context.sourceFormat ||
+                _lastExposure != nativeExposure || _lastGrading != nativeGrading || _lastOwnsExposure != OwnsExposure)
+            {
+                var rt = _cachedCamera.targetTexture;
+                _log?.LogInfo($"Camera={_cachedCamera.name}, allowHDR={_cachedCamera.allowHDR}, target={(rt ? rt.graphicsFormat.ToString() : "screen")}, PPv2={context.sourceFormat}, path={_state.Path}, native grading={nativeGrading && !hdr}, native AE={nativeExposure && !OwnsExposure}, custom AE={OwnsExposure}.");
+                _lastPath = _state.Path;
+                _lastSource = context.sourceFormat;
+                _lastExposure = nativeExposure;
+                _lastGrading = nativeGrading;
+                _lastOwnsExposure = OwnsExposure;
+                _reported = true;
             }
         }
 
-        private static void ReRegisterVolume(PostProcessVolume vol)
+        internal void RenderGrade(PostProcessRenderContext context)
         {
-            if (vol == null || !vol.enabled) return;
-            vol.enabled = false;
-            vol.enabled = true;
+            if (!_prepared)
+            {
+                // Hook missing or another mod bypassed RenderBuiltins. Native grading still owns the image.
+                BeginGrade(context, false, _cachedPpLayer.GetSettings<ColorGrading>().enabled.value,
+                    _cachedPpLayer.GetSettings<AutoExposure>().enabled.value);
+                if (_cachedPpLayer.GetSettings<AutoExposure>().enabled.value)
+                    _material.SetFloat(IdAutoExpEnabled, 0f);
+            }
+            _prepared = false;
+            RenderIntoCommandBuffer(context.command, context.source, context.destination, context.width, context.height,
+                ShouldWriteFxaaLumaInAlpha(context));
+        }
+
+        internal void Suspend()
+        {
+            _usingPPv2 = false;
+            _prepared = false;
+            _needsInitialSnap = true;
+            _hasTonemapHistory = false;
+            _reported = false;
+            _indoorDetector.Reset();
+            _ambientNeutralizer.Restore();
+            DetachFallback();
+            if (_state != null)
+            {
+                _state.CurrentIndoorFactor = 0f;
+                _state.Path = GradingPath.Inactive;
+            }
         }
 
         private void CheckBoardChanged()
@@ -806,7 +737,6 @@ namespace TSCustomLut
             {
                 _lastBoardId = currentBoard;
                 _needsInitialSnap = true;
-                _bilateralPopulated = false;
                 _indoorDetector.Reset();
             }
         }
@@ -815,44 +745,35 @@ namespace TSCustomLut
         {
             CheckBoardChanged();
 
-            bool modOn = IsShaderReady && cam != null && cam.isActiveAndEnabled && state.Enabled;
-            bool active = modOn && !state.BeforeHold;
-            bool ppv2Ready = active && EnsureCameraPPv2Ready(cam);
-            _usingPPv2 = ppv2Ready;
-
-            bool isVanilla = state.Tonemapper == TonemapperMode.Vanilla;
-            if (!_hasTonemapHistory || isVanilla != _lastWasVanilla)
+            _state = state;
+            _prepared = false;
+            if (!IsShaderReady || cam == null || !cam.isActiveAndEnabled || !state.Enabled)
             {
-                _hasTonemapHistory = true;
-                _lastWasVanilla = isVanilla;
-                _needsInitialSnap = true;
-            }
-
-            bool killVanilla = active && !isVanilla;
-            if (_vanillaKillVolume != null)
-                _vanillaKillVolume.weight = killVanilla ? 1f : 0f;
-
-            if (_lutVolume != null)
-                _lutVolume.weight = ppv2Ready ? 1f : 0f;
-
-            if (!modOn)
-            {
-                // Full disable / missing camera: reset state cleanly
-                _needsInitialSnap = true;
-                _indoorDetector.Reset();
-                _ambientNeutralizer.Restore();
-                state.CurrentIndoorFactor = 0f;
-                DetachFallback();
+                Suspend();
                 return;
             }
-
-            if (!active)
+            if (state.BeforeHold)
             {
-                // Hold: Before -> temporarily bypass grading & ambient neutralize WITHOUT resetting adaptation or indoor smoothing
+                _usingPPv2 = false;
                 _indoorDetector.CancelPendingCycle();
                 _ambientNeutralizer.Restore();
                 DetachFallback();
                 return;
+            }
+
+            bool ppv2Ready = EnsureCameraPPv2Ready(cam);
+            if (ppv2Ready != _usingPPv2)
+            {
+                _needsInitialSnap = true;
+                _reported = false;
+                state.Path = GradingPath.Inactive;
+            }
+            _usingPPv2 = ppv2Ready;
+            if (!ppv2Ready)
+            {
+                state.Path = GradingPath.Display;
+                if (!_reported) _log?.LogWarning("PPv2 unavailable on board camera. Keeping native grading and applying display corrections only.");
+                _reported = true;
             }
 
             bool needIndoor = state.IndoorDarkeningEnabled ||
@@ -892,11 +813,10 @@ namespace TSCustomLut
             _adaptFactorBright = 1f - Mathf.Exp(-dt * state.AutoExposureSpeedBright);
             _adaptFactorDark = 1f - Mathf.Exp(-dt * state.AutoExposureSpeedDark);
 
-            float atmoEv = killVanilla ? ReadAtmosphereExposure() : 1f;
-
-            _material.SetInt(IdTonemapper, (int)state.Tonemapper);
+            // Default to display grading. Only the paired PPv2 hook can select an HDR curve.
+            _material.SetInt(IdTonemapper, 0);
             _material.SetFloat(IdExposure, state.Exposure);
-            _material.SetFloat(IdAtmosphereExposure, atmoEv);
+            _material.SetFloat(IdAtmosphereExposure, 1f);
             _material.SetFloat(IdTemperature, state.Temperature);
             _material.SetFloat(IdTint, state.Tint);
             _material.SetFloat(IdContrast, state.Contrast);
@@ -976,7 +896,6 @@ namespace TSCustomLut
         private void ReleaseBilateralResources()
         {
             _useBilateralGrid = false;
-            _bilateralPopulated = false;
             _bilateralCs = null;
             if (_gridRawBuffer != null) { _gridRawBuffer.Release(); _gridRawBuffer = null; }
             if (_gridPingBuffer != null) { _gridPingBuffer.Release(); _gridPingBuffer = null; }
@@ -987,10 +906,9 @@ namespace TSCustomLut
         public void Dispose()
         {
             if (ActiveInstance == this) ActiveInstance = null;
-            _usingPPv2 = false;
-            _ambientNeutralizer.Restore();
+            Suspend();
+            _pipeline.Dispose();
             _indoorDetector.Dispose();
-            DetachFallback();
             ReleaseComputeResources();
             ReleaseBilateralResources();
             if (_fallbackCmdSimple != null) { _fallbackCmdSimple.Dispose(); _fallbackCmdSimple = null; }
@@ -999,11 +917,6 @@ namespace TSCustomLut
             if (_adaptedCur != null) { _adaptedCur.Release(); Object.Destroy(_adaptedCur); _adaptedCur = null; }
             if (_material != null) { Object.Destroy(_material); _material = null; }
             if (_bundle != null) { _bundle.Unload(true); _bundle = null; }
-            if (_lutProfile != null) { Object.Destroy(_lutProfile); _lutProfile = null; }
-            if (_vanillaKillProfile != null) { Object.Destroy(_vanillaKillProfile); _vanillaKillProfile = null; }
-            if (_volumeGo != null) { Object.Destroy(_volumeGo); _volumeGo = null; }
-            _lutVolume = null;
-            _vanillaKillVolume = null;
         }
     }
 }

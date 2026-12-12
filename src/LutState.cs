@@ -1,5 +1,7 @@
 namespace TSCustomLut
 {
+    internal enum GradingPath { Inactive, Hdr, Vanilla, Display }
+
     internal enum TonemapperMode
     {
         Vanilla = 0,
@@ -10,6 +12,7 @@ namespace TSCustomLut
 
     internal sealed class LutState
     {
+        public GradingPath Path;
         public bool Enabled = true;
         public TonemapperMode Tonemapper = TonemapperMode.ACESFilmic;
 
