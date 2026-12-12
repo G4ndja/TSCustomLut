@@ -76,8 +76,8 @@ if ($RebuildShader -or $shaderStale) {
     }
     if (-not $unityExe) { throw 'Unity 2021.3.x Editor not found in Unity Hub.' }
 
-    $tmpProj = Join-Path $env:TEMP "TSCustomLut_ShaderBuild"
-    if (Test-Path $tmpProj) { Remove-Item $tmpProj -Recurse -Force }
+    $tmpRoot = [IO.Path]::GetFullPath((Join-Path $Root 'obj'))
+    $tmpProj = Join-Path $tmpRoot ("ShaderBuild-" + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path (Join-Path $tmpProj 'Assets\Editor') -Force | Out-Null
     Copy-Item (Join-Path $Root 'shader\TSCustomLut.shader') (Join-Path $tmpProj 'Assets\TSCustomLut.shader')
     Copy-Item (Join-Path $Root 'shader\TSCustomLutHistogram.compute') (Join-Path $tmpProj 'Assets\TSCustomLutHistogram.compute')
@@ -91,7 +91,8 @@ if ($RebuildShader -or $shaderStale) {
         '-projectPath', "`"$tmpProj`"",
         '-executeMethod', 'BuildLutShader.Build',
         '-logFile', "`"$logFile`""
-    ) -Wait -PassThru
+    ) -WindowStyle Hidden -PassThru
+    $p.WaitForExit()
 
     $builtBundle = Join-Path $tmpProj 'Build\tslut.bundle'
     if ($p.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $builtBundle)) {
@@ -101,7 +102,11 @@ if ($RebuildShader -or $shaderStale) {
         throw "Unity shader bundle build failed (exit code $($p.ExitCode))."
     }
     Copy-Item -LiteralPath $builtBundle -Destination $BundleOut -Force
-    Remove-Item $tmpProj -Recurse -Force
+    $resolvedProject = (Resolve-Path -LiteralPath $tmpProj).Path
+    if ((Split-Path -Parent $resolvedProject) -ne $tmpRoot -or (Split-Path -Leaf $resolvedProject) -notmatch '^ShaderBuild-[a-f0-9]{32}$') {
+        throw 'Unexpected shader build directory.'
+    }
+    Remove-Item -LiteralPath $resolvedProject -Recurse -Force
     Write-Host "Shader bundle built: $BundleOut" -ForegroundColor Green
 }
 
@@ -125,6 +130,7 @@ try {
     [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, (Join-Path $Root 'README.md'), 'README.md') | Out-Null
     [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, (Join-Path $Root 'LICENSE'), 'LICENSE') | Out-Null
     [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, (Join-Path $Root 'THIRD-PARTY-NOTICES.md'), 'THIRD-PARTY-NOTICES.md') | Out-Null
+    [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, (Join-Path $Root 'CHANGELOG.md'), 'CHANGELOG.md') | Out-Null
     if (Test-Path -LiteralPath $IconPath) {
         [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $IconPath, 'icon.png') | Out-Null
     }
@@ -144,7 +150,13 @@ if (-not $SkipGale) {
     $GalePluginsDir = Join-Path $GaleProfileDir 'BepInEx\plugins'
 
     $LegacyDir = Join-Path $GalePluginsDir "LocalDev-$ModName"
-    if (Test-Path -LiteralPath $LegacyDir) { Remove-Item -LiteralPath $LegacyDir -Recurse -Force }
+    if (Test-Path -LiteralPath $LegacyDir) {
+        $resolvedLegacy = (Resolve-Path -LiteralPath $LegacyDir).Path
+        if ($resolvedLegacy -ne [IO.Path]::GetFullPath($LegacyDir) -or (Get-Item -LiteralPath $resolvedLegacy).LinkType) {
+            throw 'Unexpected legacy plugin path.'
+        }
+        Remove-Item -LiteralPath $resolvedLegacy -Recurse -Force
+    }
 
     $galeRunning = $null -ne (Get-Process -Name 'gale' -ErrorAction SilentlyContinue)
     $argList = @('--game', $GameSlug, '--profile', "`"$ProfileName`"", '--install', "`"$ZipPath`"")

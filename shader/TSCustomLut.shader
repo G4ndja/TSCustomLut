@@ -75,7 +75,7 @@ Shader "Hidden/TSCustomLut/ColorGrading"
             float _IndoorDarken;
             float _IndoorTorchPreserve;
             float _ShadowTintNeutralize;
-            float _TSCustomLut_WriteLumaInAlpha;   // 1 when PPv2 FXAA (keepAlpha=false) expects perceptual luma in .a
+            float _TSCustomLut_WriteLumaInAlpha;   // 1 when PPv2 FXAA (keepAlpha=false) expects luma in .a
 
             float3 LinearToSRGBCustom(float3 c)
             {
@@ -207,8 +207,9 @@ Shader "Hidden/TSCustomLut/ColorGrading"
 
                 if (_AutoExposureEnabled > 0.5)
                 {
-                    float targetKey = baseKey + _AutoExposureBias;
-                    float autoEv = clamp((targetKey - adaptedLogLuma) * 0.55, _AutoExposureMinEv, _AutoExposureMaxEv);
+                    // The response curve damps the meter, not the user compensation in stops.
+                    float autoEv = clamp((baseKey - adaptedLogLuma) * 0.55 + _AutoExposureBias,
+                                         _AutoExposureMinEv, _AutoExposureMaxEv);
                     totalEv += autoEv;
                 }
 
@@ -236,16 +237,12 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                         }
                         else
                         {
-                            float localLightSpike = max(0.0, baseLogLuma - spatialLogLuma);
-                            float torchProtect = 1.0 - smoothstep(0.55, 1.80, localLightSpike);
-                            // Blend toward edge-preserving baseLogLuma when not a sharp point-light spike so broad
-                            // sunlit ground/cliff borders next to dark walls compress smoothly without a bright edge band.
-                            float effectiveHighLuma = lerp(spatialLogLuma, baseLogLuma, 0.50 * torchProtect);
-                            float broadHighExcess = max(0.0, (effectiveHighLuma - adaptedLogLuma) - 0.90);
-                            float emissiveProtect = isVanilla
-                                ? (1.0 - smoothstep(-0.75, -0.05, pixLogLuma))
-                                : (1.0 - smoothstep(0.50, 2.20, pixLogLuma));
-                            baseAdjust = -clamp(broadHighExcess * _LocalHighlightCompress * 0.55 * torchProtect * emissiveProtect, 0.0, 1.1);
+                            // Protect small lights by contrast against their neighborhood.
+                            // A broad snow field can be brighter than a torch in absolute units.
+                            float spike = max(baseLogLuma, pixLogLuma) - spatialLogLuma;
+                            float diffuse = 1.0 - smoothstep(0.55, 1.80, spike);
+                            float highExcess = max(0.0, baseDiff - 0.90);
+                            baseAdjust = -min(highExcess * _LocalHighlightCompress * 0.55, 1.1) * diffuse;
                         }
 
                         float detailAdjust = clamp(detailLogLuma * (_LocalDetail - 1.0), -0.8, 0.8);
@@ -254,17 +251,19 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                     else
                     {
                         float localLogLuma = tex2D(_TSCustomLut_LocalLumaTex, i.uv).r;
+                        float pixLogLuma = clamp(log2(max(dot(col, float3(0.2126, 0.7152, 0.0722)), 1e-4)), -10.0, 6.0);
+                        float diffuse = 1.0 - smoothstep(0.55, 1.80, pixLogLuma - localLogLuma);
                         float diff = localLogLuma - adaptedLogLuma;
                         if (diff < 0.0)
                         {
                             float shadowExcess = max(0.0, -diff - 0.35);
                             float blackProtect = smoothstep(-9.0, -4.8, localLogLuma);
-                            totalEv += clamp(shadowExcess * _LocalShadowLift * 0.50 * blackProtect, 0.0, 1.15);
+                            totalEv += min(shadowExcess * _LocalShadowLift * 0.50 * blackProtect, 1.15) * diffuse;
                         }
                         else
                         {
                             float highExcess = max(0.0, diff - 0.90);
-                            totalEv -= clamp(highExcess * _LocalHighlightCompress * 0.50, 0.0, 1.1);
+                            totalEv -= min(highExcess * _LocalHighlightCompress * 0.50, 1.1) * diffuse;
                         }
                     }
                 }
@@ -309,9 +308,6 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                                      (abs(_Gamma - 1.0) > 0.001) ||
                                      (_LutSize > 1.5 && _LutIntensity > 0.001);
 
-                float3 outSrgb = 0.0;
-                bool hasOutSrgb = false;
-
                 if (_Tonemapper == 1 || _Tonemapper == 2)
                 {
                     float3 srgb = TonemapAgXEncoded(col, _Tonemapper == 2);
@@ -336,8 +332,6 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                             srgb = lerp(srgb, lutCol, _LutIntensity);
                         }
                     }
-                    outSrgb = srgb;
-                    hasOutSrgb = true;
                     // Use exact IEC sRGB decode so near-blacks & 3D LUTs match FinalPass / sRGB backbuffer 1:1
                     col = SRGBToLinearCustom(srgb);
                 }
@@ -367,19 +361,14 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                             float3 lutCol = tex3D(_LutTex, lutIn * scale + offset).rgb;
                             srgb = lerp(srgb, lutCol, _LutIntensity);
                         }
-                        outSrgb = srgb;
-                        hasOutSrgb = true;
                         col = SRGBToLinearCustom(srgb);
                     }
                 }
 
-                // Write fresh perceptual luma into alpha when PPv2 FXAA (LumaInAlpha) runs in FinalPass
+                // Match the linear project's PPv2 Uber shader for FXAA (keepAlpha=false).
                 float outAlpha = src.a;
                 if (_TSCustomLut_WriteLumaInAlpha > 0.5)
-                {
-                    float3 lumaSrc = hasOutSrgb ? outSrgb : LinearToSRGBCustom(saturate(col));
-                    outAlpha = dot(lumaSrc, float3(0.2126, 0.7152, 0.0722));
-                }
+                    outAlpha = dot(saturate(col), float3(0.2126729, 0.7151522, 0.0721750));
 
                 return float4(col, outAlpha);
             }
