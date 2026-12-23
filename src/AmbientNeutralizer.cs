@@ -44,7 +44,7 @@ namespace TSCustomLut
         private Color _origFog, _appliedFog;
         private float _origRefl, _appliedRefl;
 
-        public void Apply(bool active, float ambientStrength, float indoorFactor)
+        public void Apply(bool active, float ambientStrength, float indoorFactor, bool cutReflections)
         {
             float strength = Mathf.Clamp01(ambientStrength);
             if (!active || strength <= 0.001f)
@@ -112,7 +112,7 @@ namespace TSCustomLut
             }
 
             // Attenuate sky-cubemap deferred reflections indoors so dark bricks/floors don't glow cyan
-            if (indoor > 0.02f)
+            if (cutReflections && indoor > 0.02f)
             {
                 float curRefl = RenderSettings.reflectionIntensity;
                 float nextRefl = curRefl * (1f - 0.55f * indoor * strength);

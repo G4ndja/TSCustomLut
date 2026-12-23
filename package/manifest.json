@@ -1,8 +1,8 @@
 {
   "name": "TSCustomLut",
-  "version_number": "1.0.1",
+  "version_number": "1.1.0",
   "website_url": "https://github.com/G4ndja/TSCustomLut",
-  "description": "Vibecoded client-side color grading mod for TaleSpire. Removes the blue-green shadow tint, adds ACES & AgX HDR tonemapping, auto/local exposure, indoor darkening, and custom 3D LUTs. EN/RU UI.",
+  "description": "Vibecoded colors and light for TaleSpire: film-like ACES and AgX, exposure that adapts like the eye, neutral shadows, darker rooms, and your own 3D LUTs. EN/RU UI.",
   "dependencies": [
     "bbepisTaleSpire-BepInExPack-5.4.22"
   ]

@@ -103,12 +103,12 @@ namespace TSCustomLut
 
         public float Update(Camera cam, bool enabled)
         {
-            if (!enabled || cam == null ||
-                !BoardSessionManager.HasInstance || !BoardSessionManager.InBoard || !CameraController.HasInstance)
+            if (!enabled || cam == null || !CameraController.HasInstance)
             {
                 Reset();
                 return 0f;
             }
+            if (!BoardSessionManager.InBoard) return _smoothedIndoor;     // reconnecting: the board is still shown, keep the last result
 
             TickTimeSlicedSample(cam, Time.unscaledTime);
 

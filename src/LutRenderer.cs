@@ -1,5 +1,4 @@
 using System;
-using System.IO;
 using System.Collections.Generic;
 using UnityEngine.Experimental.Rendering;
 using System.Linq.Expressions;
@@ -39,7 +38,6 @@ namespace TSCustomLut
 
     internal sealed class LutRenderer : IDisposable
     {
-        private const string BundleResource = "TSCustomLut.Shader";
         private const string ShaderName = "Hidden/TSCustomLut/ColorGrading";
         private const CameraEvent FallbackEvent = CameraEvent.AfterImageEffects;
         private const int HistogramBins = 64;
@@ -196,13 +194,15 @@ namespace TSCustomLut
 
         public void RestoreEnvironmentBeforeUpdate() => _ambientNeutralizer.Restore();
 
-        public LutRenderer(ManualLogSource log)
+        /// <summary>Takes over the bundle and unloads it in Dispose.</summary>
+        public LutRenderer(ManualLogSource log, AssetBundle bundle)
         {
             _log = log;
             _halfSupported = SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.ARGBHalf) &&
                 QualitySettings.activeColorSpace == ColorSpace.Linear;
             _lumaSupported = SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.RHalf);
             _pipeline = new HdrPipeline(log);
+            _bundle = bundle;
             LoadShader();
             ActiveInstance = this;
         }
@@ -211,29 +211,7 @@ namespace TSCustomLut
         {
             try
             {
-                using Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(BundleResource);
-                if (stream == null)
-                {
-                    _log?.LogError($"Embedded shader bundle '{BundleResource}' not found.");
-                    return;
-                }
-
-                byte[] bytes = new byte[stream.Length];
-                int read = 0;
-                while (read < bytes.Length)
-                {
-                    int n = stream.Read(bytes, read, bytes.Length - read);
-                    if (n <= 0) break;
-                    read += n;
-                }
-
-                _bundle = AssetBundle.LoadFromMemory(bytes);
-                if (_bundle == null)
-                {
-                    _log?.LogError("Failed to load shader AssetBundle from memory.");
-                    return;
-                }
-
+                if (_bundle == null) return;
                 var shader = _bundle.LoadAsset<Shader>("Assets/TSCustomLut.shader") ?? Shader.Find(ShaderName);
                 if (shader == null || !shader.isSupported)
                 {
@@ -250,8 +228,12 @@ namespace TSCustomLut
             }
             catch (Exception ex)
             {
+                ReleaseComputeResources();
+                ReleaseBilateralResources();
                 if (_material != null) Object.Destroy(_material);
                 _material = null;
+                _bundle.Unload(true);
+                _bundle = null;
                 _log?.LogError($"Failed to initialize TSCustomLut shader: {ex}");
             }
         }
@@ -717,6 +699,8 @@ namespace TSCustomLut
             _state.Tonemapper != TonemapperMode.Vanilla && _cachedCamera != null && _cachedCamera.allowHDR &&
             LayerUsable(layer) && HasEffect(layer);
 
+        internal float Glow => _state.Glow;
+
         internal bool OwnsExposure => _needHistogram && _state.AutoExposureEnabled;
 
         internal void BeginGrade(PostProcessRenderContext context, bool hdr, bool nativeGrading, bool nativeExposure,
@@ -783,7 +767,7 @@ namespace TSCustomLut
         private void CheckBoardChanged(Camera cam)
         {
             Guid currentBoard = Guid.Empty;
-            if (cam != null && BoardSessionManager.HasInstance && BoardSessionManager.InBoard && BoardSessionManager.CurrentBoardInfo.IsValid)
+            if (cam != null && BoardSessionManager.CurrentBoardInfo.IsValid)
                 currentBoard = (Guid)BoardSessionManager.CurrentBoardInfo.Id.Value;
 
             if (currentBoard != _lastBoardId)
@@ -811,7 +795,7 @@ namespace TSCustomLut
                 Suspend();
                 return;
             }
-            if (state.BeforeHold)
+            if (state.HoldBefore)
             {
                 _usingPPv2 = false;
                 state.Path = GradingPath.Inactive;
@@ -836,11 +820,13 @@ namespace TSCustomLut
                 _reported = true;
             }
 
-            bool needIndoor = state.IndoorDarkeningEnabled ||
+            bool darkenRooms = state.IndoorDarkeningEnabled && !state.RoomsDarkenedByGi;
+            bool needIndoor = darkenRooms ||
                 (state.ShadowTintEnabled && (state.AmbientNeutralizeStrength > 0.001f || state.ShadowTintStrength > 0.001f));
             float indoorFactor = _indoorDetector.Update(cam, needIndoor);
             state.CurrentIndoorFactor = indoorFactor;
-            _ambientNeutralizer.Apply(state.ShadowTintEnabled, state.AmbientNeutralizeStrength, indoorFactor);
+            // TSVoxelGI also removes the reflected sky in rooms, so leave the reflections alone then.
+            _ambientNeutralizer.Apply(state.ShadowTintEnabled, state.AmbientNeutralizeStrength, indoorFactor, cutReflections: !state.RoomsDarkenedByGi);
 
             bool prevNeedHistogram = _needHistogram;
             _needLocalBlur = state.LocalExposureEnabled;
@@ -897,7 +883,7 @@ namespace TSCustomLut
             _material.SetFloat(IdLocalShadowLift, state.LocalShadowLift);
             _material.SetFloat(IdLocalHighlightCompress, state.LocalHighlightCompress);
             _material.SetFloat(IdLocalDetail, state.LocalDetail);
-            _material.SetFloat(IdIndoorDarken, state.IndoorDarkeningEnabled ? indoorFactor * state.IndoorDarkenEv : 0f);
+            _material.SetFloat(IdIndoorDarken, darkenRooms ? indoorFactor * state.IndoorDarkenEv : 0f);
             _material.SetFloat(IdIndoorTorchPreserve, state.IndoorTorchPreserve);
             float shaderNeutralize = state.ShadowTintEnabled
                 ? Mathf.Clamp01(state.ShadowTintStrength * (0.85f + 0.30f * indoorFactor))

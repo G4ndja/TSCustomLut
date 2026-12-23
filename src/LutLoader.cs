@@ -10,10 +10,11 @@ namespace TSCustomLut
 {
     internal sealed class LutEntry
     {
-        public string Name;
-        public string DisplayLabel;
+        public string Name;             // saved in the settings
+        public string Label;            // shown in the window, null for "no LUT"
         public string FilePath;
-        public bool IsBuiltIn;
+        public Func<float, float, float, Color> Colors;     // built-in LUTs
+        public bool Failed;
         public int Size;
         public Vector3 DomainMin = Vector3.zero;
         public Vector3 DomainMax = Vector3.one;
@@ -27,8 +28,11 @@ namespace TSCustomLut
         private readonly ManualLogSource _log;
         private readonly List<LutEntry> _entries = new List<LutEntry>();
 
-        public IReadOnlyList<LutEntry> Entries => _entries;
+        public List<LutEntry> Entries => _entries;
         public string LutDirectory => _lutDir;
+
+        /// <summary>Goes up when the list was read again. All entries from before are gone then.</summary>
+        public int Version { get; private set; }
 
         public LutLoader(string configLutDir, string legacyPluginLutDir, ManualLogSource log)
         {
@@ -92,13 +96,18 @@ namespace TSCustomLut
             }
         }
 
+        /// <summary>
+        /// Lists the built-in LUTs and the files in the folder. A file is read only when it is selected: a large .cube
+        /// takes a quarter of a second, and a full folder used to delay the start of the game by that much per file.
+        /// </summary>
         public void Reload()
         {
             EnsureDirectory();
             ClearTextures();
-            _entries.Add(new LutEntry { Name = "None", DisplayLabel = "None", IsBuiltIn = true, Size = 0, Texture = null });
+            Version++;
+            _entries.Add(new LutEntry { Name = LutState.NoLut });
 
-            AddBuiltIn("[Built-in] Dark Fantasy", BuildProceduralLut(16, (r, g, b) =>
+            AddBuiltIn("Dark Fantasy", (r, g, b) =>
             {
                 float l = r * 0.2126f + g * 0.7152f + b * 0.0722f;
                 r = Mathf.Lerp(l, r, 0.85f);
@@ -108,26 +117,26 @@ namespace TSCustomLut
                 g = Mathf.Pow(Mathf.Clamp01(g), 1.10f) * 0.99f;
                 b = Mathf.Pow(Mathf.Clamp01(b), 1.04f) * 1.04f + 0.015f * (1f - l);
                 return new Color(Mathf.Clamp01(r), Mathf.Clamp01(g), Mathf.Clamp01(b), 1f);
-            }));
+            });
 
-            AddBuiltIn("[Built-in] Warm Candlelight", BuildProceduralLut(16, (r, g, b) =>
+            AddBuiltIn("Warm Candlelight", (r, g, b) =>
             {
                 r = Mathf.Clamp01(Mathf.Pow(r, 0.94f) * 1.07f);
                 g = Mathf.Clamp01(Mathf.Pow(g, 1.00f) * 1.01f);
                 b = Mathf.Clamp01(Mathf.Pow(b, 1.12f) * 0.88f);
                 return new Color(r, g, b, 1f);
-            }));
+            });
 
-            AddBuiltIn("[Built-in] Cold North", BuildProceduralLut(16, (r, g, b) =>
+            AddBuiltIn("Cold North", (r, g, b) =>
             {
                 float l = r * 0.2126f + g * 0.7152f + b * 0.0722f;
                 r = Mathf.Clamp01(Mathf.Lerp(l, r, 0.82f) * 0.91f);
                 g = Mathf.Clamp01(Mathf.Lerp(l, g, 0.88f) * 0.99f);
                 b = Mathf.Clamp01(Mathf.Lerp(l, b, 0.96f) * 1.09f + 0.02f * (1f - l));
                 return new Color(r, g, b, 1f);
-            }));
+            });
 
-            AddBuiltIn("[Built-in] Cinematic Teal & Orange", BuildProceduralLut(16, (r, g, b) =>
+            AddBuiltIn("Cinematic Teal & Orange", (r, g, b) =>
             {
                 float l = r * 0.2126f + g * 0.7152f + b * 0.0722f;
                 float shadow = Mathf.Clamp01(1f - l * 1.6f);
@@ -136,93 +145,60 @@ namespace TSCustomLut
                 g = Mathf.Clamp01(g + 0.02f * shadow + 0.02f * high);
                 b = Mathf.Clamp01(b + 0.08f * shadow - 0.07f * high);
                 return new Color(r, g, b, 1f);
-            }));
+            });
 
-            AddBuiltIn("[Built-in] Noir", BuildProceduralLut(16, (r, g, b) =>
+            AddBuiltIn("Noir", (r, g, b) =>
             {
                 float l = r * 0.299f + g * 0.587f + b * 0.114f;
                 l = Mathf.Clamp01((l - 0.5f) * 1.25f + 0.5f);
                 return new Color(l, l, l, 1f);
-            }));
-
-            if (!Directory.Exists(_lutDir)) return;
+            });
 
             var files = new List<string>();
-            files.AddRange(Directory.GetFiles(_lutDir, "*.cube", SearchOption.TopDirectoryOnly));
-            files.AddRange(Directory.GetFiles(_lutDir, "*.png", SearchOption.TopDirectoryOnly));
+            try
+            {
+                files.AddRange(Directory.GetFiles(_lutDir, "*.cube", SearchOption.TopDirectoryOnly));
+                files.AddRange(Directory.GetFiles(_lutDir, "*.png", SearchOption.TopDirectoryOnly));
+            }
+            catch (Exception ex) { _log?.LogWarning($"Could not read the LUT folder: {ex.Message}"); }
             files.Sort(StringComparer.OrdinalIgnoreCase);
-
-            var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            for (int i = 0; i < _entries.Count; i++)
-                usedNames.Add(_entries[i].Name);
 
             foreach (string file in files)
             {
-                try
-                {
-                    string ext = Path.GetExtension(file).ToLowerInvariant();
-                    string baseName = Path.GetFileNameWithoutExtension(file);
-                    string uniqueName = baseName;
-                    if (usedNames.Contains(uniqueName))
-                    {
-                        uniqueName = $"{baseName} ({ext})";
-                        int suffix = 2;
-                        while (usedNames.Contains(uniqueName))
-                            uniqueName = $"{baseName} ({ext} #{suffix++})";
-                    }
-
-                    Vector3 domMin = Vector3.zero;
-                    Vector3 domMax = Vector3.one;
-                    Texture3D tex = ext == ".cube"
-                        ? LoadCube(file, _log, out int size, out domMin, out domMax)
-                        : LoadPngLut(file, out size);
-
-                    if (tex != null && size > 1)
-                    {
-                        usedNames.Add(uniqueName);
-                        _entries.Add(new LutEntry
-                        {
-                            Name = uniqueName,
-                            DisplayLabel = $"{uniqueName}  ({size}³)",
-                            FilePath = file,
-                            IsBuiltIn = false,
-                            Size = size,
-                            DomainMin = domMin,
-                            DomainMax = domMax,
-                            Texture = tex
-                        });
-                        _log?.LogInfo($"Loaded LUT '{uniqueName}' ({size}x{size}x{size}) from {Path.GetFileName(file)}");
-                    }
-                }
-                catch (Exception ex)
-                {
-                    _log?.LogWarning($"Failed to load LUT '{Path.GetFileName(file)}': {ex.Message}");
-                }
+                string ext = Path.GetExtension(file).ToLowerInvariant();
+                string baseName = Path.GetFileNameWithoutExtension(file), name = baseName;
+                for (int n = 1; _entries.Exists(e => string.Equals(e.Name, name, StringComparison.OrdinalIgnoreCase)); n++)
+                    name = n == 1 ? $"{baseName} ({ext})" : $"{baseName} ({ext} #{n})";
+                _entries.Add(new LutEntry { Name = name, Label = name, FilePath = file });
             }
         }
 
-        public LutEntry FindByName(string name)
+        /// <summary>The LUT with this name, read from its file if needed. "None" when there is no such LUT.</summary>
+        public LutEntry Select(string name)
         {
-            if (string.IsNullOrEmpty(name)) return _entries[0];
-            for (int i = 0; i < _entries.Count; i++)
+            LutEntry entry = _entries.Find(e => string.Equals(e.Name, name, StringComparison.OrdinalIgnoreCase)) ?? _entries[0];
+            if (entry.Texture != null || entry.Failed || entry == _entries[0]) return entry;
+            try
             {
-                if (string.Equals(_entries[i].Name, name, StringComparison.OrdinalIgnoreCase))
-                    return _entries[i];
+                if (entry.Colors != null)
+                    entry.Texture = BuildProceduralLut(entry.Size = 16, entry.Colors);
+                else if (entry.FilePath.EndsWith(".cube", StringComparison.OrdinalIgnoreCase))
+                    entry.Texture = LoadCube(entry.FilePath, _log, out entry.Size, out entry.DomainMin, out entry.DomainMax);
+                else
+                    entry.Texture = LoadPngLut(entry.FilePath, out entry.Size);
+                _log?.LogInfo($"Loaded LUT '{entry.Name}' ({entry.Size}x{entry.Size}x{entry.Size}).");
             }
-            return _entries[0];
+            catch (Exception ex)
+            {
+                entry.Failed = true;
+                _log?.LogWarning($"Failed to load LUT '{entry.Name}': {ex.Message}");
+            }
+            return entry;
         }
 
-        private void AddBuiltIn(string name, Texture3D tex)
-        {
-            _entries.Add(new LutEntry
-            {
-                Name = name,
-                DisplayLabel = $"{name}  ({tex.width}³)",
-                IsBuiltIn = true,
-                Size = tex.width,
-                Texture = tex
-            });
-        }
+        // The prefix is part of the saved setting, so it stays in the name.
+        private void AddBuiltIn(string label, Func<float, float, float, Color> colors) =>
+            _entries.Add(new LutEntry { Name = "[Built-in] " + label, Label = label, Colors = colors });
 
         private static Texture3D BuildProceduralLut(int size, Func<float, float, float, Color> fn)
         {
@@ -533,37 +509,19 @@ namespace TSCustomLut
                 }
                 else if (w == h && (w == 64 || w == 512))
                 {
+                    // Two layouts have the same size: Hald CLUT, where the pixels simply follow each other, and a grid of
+                    // tiles. Neighbours in a LUT have similar colors, so the right layout is the smoother one.
                     int level = w == 64 ? 4 : 8;
                     size = level * level;
-                    dst = new Color[size * size * size];
-
-                    bool isClassicHald = DetectClassicHaldClut(src, w, h, level);
-                    if (isClassicHald)
+                    var hald = new Color[size * size * size];
+                    var tiles = new Color[hald.Length];
+                    for (int i = 0; i < hald.Length; i++)
                     {
-                        int idx = 0;
-                        for (int yTop = 0; yTop < h; yTop++)
-                        {
-                            int rowStart = ((h - 1) - yTop) * w;
-                            for (int x = 0; x < w; x++)
-                                dst[idx++] = src[rowStart + x];
-                        }
+                        hald[i] = src[(h - 1 - i / w) * w + i % w];
+                        int r = i % size, g = i / size % size, b = i / (size * size);
+                        tiles[i] = src[(h - 1 - (b / level * size + g)) * w + b % level * size + r];
                     }
-                    else
-                    {
-                        for (int b = 0; b < size; b++)
-                        {
-                            int tileX = (b % level) * size;
-                            int tileYTop = (b / level) * size;
-                            for (int g = 0; g < size; g++)
-                            {
-                                int y = (h - 1) - (tileYTop + g);
-                                int rowStart = y * w + tileX;
-                                int dstStart = (b * size + g) * size;
-                                for (int r = 0; r < size; r++)
-                                    dst[dstStart + r] = src[rowStart + r];
-                            }
-                        }
-                    }
+                    dst = Roughness(hald, size) <= Roughness(tiles, size) ? hald : tiles;
                 }
                 else
                 {
@@ -587,39 +545,19 @@ namespace TSCustomLut
             }
         }
 
-        /// <summary>
-        /// Color-agnostic Classic HaldCLUT vs Tile Grid detector (works on monochrome, Noir, Sepia, posterized, and inverted LUTs).
-        /// In Classic HaldCLUT, row yTop = level-1 -> level wraps G from 1 back to 0 just like row size-1 -> size;
-        /// in Tile Grid (OBS/ReShade), row level-1 -> level is inside the top tiles whereas size-1 -> size is a major tile boundary.
-        /// </summary>
-        private static bool DetectClassicHaldClut(Color[] src, int w, int h, int level)
+        /// <summary>Sum of the squared steps between neighbours along red, green and blue.</summary>
+        private static float Roughness(Color[] lut, int size)
         {
-            int size = level * level;
-            int rowPrev = ((h - 1) - (level - 2)) * w;
-            int rowBefore = ((h - 1) - (level - 1)) * w;
-            int rowAfter = ((h - 1) - level) * w;
-            int tileBefore = ((h - 1) - (size - 1)) * w;
-            int tileAfter = ((h - 1) - size) * w;
-
-            float insideDelta = 0f;
-            float levelJump = 0f;
-            float tileJump = 0f;
-            int step = Mathf.Max(1, w / 32);
-
-            for (int x = 0; x < w; x += step)
+            float sum = 0f;
+            for (int i = 0; i < lut.Length; i++)
             {
-                Color cPrev = src[rowPrev + x];
-                Color cBefore = src[rowBefore + x];
-                Color cAfter = src[rowAfter + x];
-                Color cTileBefore = src[tileBefore + x];
-                Color cTileAfter = src[tileAfter + x];
-
-                insideDelta += Mathf.Abs(cBefore.r - cPrev.r) + Mathf.Abs(cBefore.g - cPrev.g) + Mathf.Abs(cBefore.b - cPrev.b);
-                levelJump += Mathf.Abs(cAfter.r - cBefore.r) + Mathf.Abs(cAfter.g - cBefore.g) + Mathf.Abs(cAfter.b - cBefore.b);
-                tileJump += Mathf.Abs(cTileAfter.r - cTileBefore.r) + Mathf.Abs(cTileAfter.g - cTileBefore.g) + Mathf.Abs(cTileAfter.b - cTileBefore.b);
+                if (i % size > 0) sum += Step(lut[i], lut[i - 1]);
+                if (i / size % size > 0) sum += Step(lut[i], lut[i - size]);
+                if (i >= size * size) sum += Step(lut[i], lut[i - size * size]);
             }
+            return sum;
 
-            return levelJump > insideDelta * 2.5f + 0.5f && levelJump > tileJump * 0.5f;
+            static float Step(Color a, Color b) => ((Vector4)(a - b)).sqrMagnitude;
         }
 
         private static bool TryParseF(string s, out float value)

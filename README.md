@@ -1,67 +1,90 @@
 # TSCustomLut
 
-> ⚠️ **Vibecoded Mod** — Built with AI in Google Antigravity (MIT).  
-> ⚠️ **Vibecoded мод** — создан с ИИ в Google Antigravity (MIT).
+> **Vibecoded**
 
-| Before / До · TaleSpire | After / После · TSCustomLut |
+| Before / До | After / После |
 | :---: | :---: |
-| ![Lanterns along the market street — vanilla TaleSpire](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/before_lanterns.jpg) | ![Lanterns along the market street — TSCustomLut](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/after_lanterns.jpg) |
-| ![Sunlight on the waterfront — vanilla TaleSpire](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/before_waterfront.jpg) | ![Sunlight on the waterfront — TSCustomLut](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/after_waterfront.jpg) |
-| ![Harbor house in the shade — vanilla TaleSpire](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/before_harbor_house.jpg) | ![Harbor house in the shade — TSCustomLut](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/after_harbor_house.jpg) |
-| ![Snowy harbor at night — vanilla TaleSpire](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/before_winter_harbor.jpg) | ![Snowy harbor at night — TSCustomLut](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/after_winter_harbor.jpg) |
+| ![Lanterns along the market street, without the mod](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/before_lanterns.jpg) | ![Lanterns along the market street, with TSCustomLut](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/after_lanterns.jpg) |
+| ![Sunlight on the waterfront, without the mod](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/before_waterfront.jpg) | ![Sunlight on the waterfront, with TSCustomLut](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/after_waterfront.jpg) |
+| ![Harbor house in the shade, without the mod](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/before_harbor_house.jpg) | ![Harbor house in the shade, with TSCustomLut](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/after_harbor_house.jpg) |
+| ![Snowy harbor at night, without the mod](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/before_winter_harbor.jpg) | ![Snowy harbor at night, with TSCustomLut](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/after_winter_harbor.jpg) |
 
 **I recommend using this mod with my other mods!**
 
 **Рекомендую использовать с другими моими модами!**
 
-[TSDynamicWeatherEffects](https://thunderstore.io/c/talespire/p/TSModding/TSDynamicWeatherEffects/)
-
-### Controls / Управление
-
-- **F4** opens or closes the menu. **Esc** closes it. You can rebind F4 in your mod manager’s **Config editor**.
-- **F4** открывает и закрывает меню. **Esc** закрывает его. Переназначить F4 можно в **Config editor** менеджера модов.
-- **Hold: Before** shows the original image while you hold the button. Right-click a slider to reset it. **Reset All** restores the default image settings and deselects the LUT. Your LUT files stay on disk.
-- **Удерж.: До** показывает исходное изображение, пока вы держите кнопку. ПКМ по ползунку сбрасывает его значение. **Сброс всех** возвращает исходные настройки изображения и снимает выбор LUT. Файлы LUT остаются на диске.
-
-### Installation / Установка
-
-Install from Thunderstore with **Gale** or **r2modman**, or import the ZIP from [GitHub Releases](https://github.com/G4ndja/TSCustomLut/releases) as a local mod.
-
-Установите мод из Thunderstore через **Gale** или **r2modman** либо импортируйте ZIP из [GitHub Releases](https://github.com/G4ndja/TSCustomLut/releases) как локальный мод.
+- [TSDynamicWeatherEffects](https://thunderstore.io/c/talespire/p/TSModding/TSDynamicWeatherEffects/)
+- [TSTerrainGenerator](https://thunderstore.io/c/talespire/p/TSModding/TSTerrainGenerator/)
+- [TSDynamicFoV](https://thunderstore.io/c/talespire/p/TSModding/TSDynamicFoV/)
+- [TSDynamicLights](https://thunderstore.io/c/talespire/p/TSModding/TSDynamicLights/)
+- [TSVoxelGI](https://thunderstore.io/c/talespire/p/TSModding/TSVoxelGI/)
 
 ## English
 
-TSCustomLut adjusts lighting and color on your own screen in **TaleSpire**.
+TSCustomLut changes the light and colors of TaleSpire on your screen. Sunlit snow keeps its detail, stone in the shade is grey instead of blue-green, and the picture adapts when you look from a bright street into a cellar.
 
-- **HDR tonemapping** preserves detail in bright snow and sunlit streets. Choose **ACES Filmic** (default), **AgX** or **AgX Punchy**. The atmosphere exposure slider still works. **Vanilla** keeps the game’s own color grading.
-- **Auto and Local Exposure** adapt to changes in light as you move indoors or outdoors. Local exposure softens broad highlights and lifts shadows while keeping small flames bright.
-- **Indoor Darkening** reduces stray daylight in roofed rooms and dungeons.
-- **Neutral Shadows** reduces the blue-green tint on stone and wood in the shade.
-- Choose from five built-in **3D LUTs** (*Dark Fantasy*, *Warm Candlelight*, *Cold North*, *Cinematic Teal & Orange* and *Noir*). Add your own `.cube` and `.png` files to `BepInEx/config/TSCustomLut/LUTs/`. They stay in place when you update the mod.
-- **EN / RU** switches the menu language. The mod remembers your language and window position.
+### Features
 
-The **HDR Tonemapper** heading confirms that HDR is active. **LDR fallback** means the mod can adjust the displayed image but cannot recover clipped highlights.
+- **Film-like colors.** **ACES** is rich and dark in the shadows, **AgX** is softer, and **Punchy** is AgX with strong contrast. **Game** keeps TaleSpire's own colors.
+- **Exposure like the eye.** The picture gets brighter in dark places and darker in bright ones. Local exposure also lifts deep shadows and softens large bright areas, such as snow.
+- **Darker rooms.** Less daylight gets into houses and dungeons, while torches stay bright. With TSVoxelGI this turns itself off, because that mod already does it.
+- **Neutral shadows.** Removes the blue-green tint from stone and wood in the shade.
+- **3D LUTs.** Five ready-made color styles, and you can add your own.
+- **Only on your screen.** Nobody else needs the mod, and nothing is sent to them.
 
-## Русский
+### Controls
 
-TSCustomLut меняет освещение и цвет в **TaleSpire** только на вашем экране.
+- **F4** opens the menu, **Esc** closes it. Change the key in the config editor of your mod manager.
+- Keep **Hold: Before** pressed to see the picture without the mod.
+- A double click on a slider resets it. The mouse wheel moves it by one step, and with **Shift** it moves slowly.
+- The arrow next to a switch opens its fine settings.
 
-- **HDR-тонемаппинг** сохраняет фактуру снега и освещённых солнцем улиц. На выбор доступны **ACES Filmic** (по умолчанию), **AgX** и **AgX Punchy**. Ползунок экспозиции в настройках атмосферы продолжает работать. **Vanilla** сохраняет цветокоррекцию игры.
-- **Автоэкспозиция и локальная экспозиция** подстраивают яркость при переходе с улицы в помещение и обратно. Локальная экспозиция приглушает большие светлые поверхности и осветляет тени, сохраняя яркость огня.
-- **Затемнение помещений** приглушает лишний дневной свет в комнатах под крышей и подземельях.
-- **Нейтральные тени** ослабляют сине-зелёный оттенок камня и дерева в тени.
-- Выберите одну из пяти встроенных **3D LUT** (*Dark Fantasy*, *Warm Candlelight*, *Cold North*, *Cinematic Teal & Orange* и *Noir*). Добавьте свои файлы `.cube` и `.png` в `BepInEx/config/TSCustomLut/LUTs/`. Они сохранятся при обновлении мода.
-- **EN / RU** переключает язык меню. Мод запоминает язык и положение окна.
+### Installation
 
-Заголовок **HDR Тонемаппер** означает, что HDR активен. В режиме **Резервный LDR** мод корректирует готовое изображение и не может восстановить потерянные детали в светах.
+Install the mod with **Gale** or **r2modman**. Only you need it.
+
+### Good to know
+
+- To add a LUT, open **3D LUT**, press **Open folder**, put a `.cube` or `.png` file there and press **Find new files**. Your files stay when the mod is updated.
+- With ACES and AgX, the color correction that the GM sets in the atmosphere is not visible. The exposure slider of the atmosphere still works. Choose **Game** to see everything as the GM set it.
 
 ---
 
-### Credits, Open-Source Algorithms & License
-- **Modding Flag & Login Badge**: Adapted from [SetInjectionFlag](https://github.com/TaleSpire-Modding/SetInjectionFlag) (`Barry Coding`, `HolloFox`, MIT).
-- **AgX Tonemapper**: Based on Troy Sobotka's open-source [AgX](https://github.com/sobotka/AgX) / Blender 4.0 color transform.
-- **ACES Filmic**: Based on Stephen Hill's open [ACES RRT+ODT analytical fit](https://github.com/TheRealMJP/BakingLab/blob/master/BakingLab/ACES.hlsl) (MIT).
-- **Local Exposure**: Inspired by real-time [Bilateral Grid](https://groups.csail.mit.edu/graphics/bilagrid/) local tone mapping (Chen, Paris & Durand, MIT CSAIL).
-- **Auto Exposure**: Standard real-time log-luminance histogram eye adaptation with percentile trimming.
+## Русский
 
-Full legal notices: [THIRD-PARTY-NOTICES.md](https://github.com/G4ndja/TSCustomLut/blob/main/THIRD-PARTY-NOTICES.md) · Licensed under the **[MIT License](https://github.com/G4ndja/TSCustomLut/blob/main/LICENSE)**.
+TSCustomLut меняет свет и цвета TaleSpire на вашем экране. Снег на солнце сохраняет фактуру, камень в тени серый, а не сине-зелёный, а картинка подстраивается, когда вы переводите взгляд с яркой улицы в подвал.
+
+### Возможности
+
+- **Цвета как в кино.** **ACES** насыщенный, с глубокими тенями, **AgX** мягче, а **Punchy** это AgX с сильным контрастом. **Игра** оставляет цвета самого TaleSpire.
+- **Экспозиция, как у глаза.** В тёмных местах картинка становится светлее, в ярких темнее. Локальная экспозиция ещё и высветляет глубокие тени и приглушает большие светлые участки, например снег.
+- **Тёмные помещения.** В дома и подземелья попадает меньше дневного света, а факелы остаются яркими. Вместе с TSVoxelGI это отключается само, потому что тот мод уже это делает.
+- **Нейтральные тени.** Убирает сине-зелёный оттенок с камня и дерева в тени.
+- **3D LUT.** Пять готовых цветовых стилей, и можно добавить свои.
+- **Только на вашем экране.** Другим игрокам мод не нужен, и им ничего не передаётся.
+
+### Управление
+
+- **F4** открывает меню, **Esc** закрывает его. Сменить клавишу можно в редакторе настроек менеджера модов.
+- Удерживайте **Держать: до**, чтобы увидеть картинку без мода.
+- Двойной щелчок по ползунку возвращает исходное значение. Колесо мыши двигает его на один шаг, а с **Shift** он идёт медленно.
+- Стрелка рядом с переключателем открывает его тонкие настройки.
+
+### Установка
+
+Установите мод через **Gale** или **r2modman**. Он нужен только вам.
+
+### Полезно знать
+
+- Чтобы добавить LUT, откройте **3D LUT**, нажмите **Открыть папку**, положите туда файл `.cube` или `.png` и нажмите **Найти новые**. При обновлении мода ваши файлы останутся.
+- С ACES и AgX не видна цветокоррекция, которую мастер задал в атмосфере. Ползунок экспозиции атмосферы работает. Выберите **Игра**, чтобы видеть всё так, как настроил мастер.
+
+---
+
+### Credits
+
+- Login screen entry adapted from [SetInjectionFlag](https://github.com/TaleSpire-Modding/SetInjectionFlag) by Barry Coding and HolloFox (MIT).
+- AgX by [Troy Sobotka](https://github.com/sobotka/AgX), adapted from the [implementation](https://iolite-engine.com/blog_posts/minimal_agx_implementation) by Benjamin Wrensch (MIT).
+- ACES fit by Stephen Hill, from [BakingLab](https://github.com/TheRealMJP/BakingLab) by MJP (MIT).
+
+[Third-party notices](https://github.com/G4ndja/TSCustomLut/blob/main/THIRD-PARTY-NOTICES.md) · [MIT License](https://github.com/G4ndja/TSCustomLut/blob/main/LICENSE)

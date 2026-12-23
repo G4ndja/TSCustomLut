@@ -80,7 +80,19 @@ namespace TSCustomLut
         {
             internal BoolParameter Grading;
             internal BoolParameter Exposure;
+            internal Bloom Bloom;
+            internal float Clamp, Intensity;
         }
+
+        // The game cuts all colors at 1 before it makes the glow around bright things. That is why its fire glows
+        // yellow: red and green are both cut. In HDR nothing is cut, red is several times stronger than green, and every
+        // torch got a red halo. A limit just for the glow keeps its warm color and the detail in the flame.
+        private const float GlowLimit = 1.5f;
+        private const float GlowStrength = 1f;
+
+        /// <summary>The strength in PPv2 is 2^(intensity / 10) - 1, so scale that and not the setting.</summary>
+        internal static float ScaleIntensity(float intensity, float scale) =>
+            10f * Mathf.Log(1f + (Mathf.Pow(2f, intensity * 0.1f) - 1f) * Mathf.Max(0f, scale), 2f);
 
         // Only touch the blended settings of this camera, after the volume blend. Never
         // edit the game's shared profiles. The finalizer also runs if a renderer throws.
@@ -99,6 +111,15 @@ namespace TSCustomLut
                 __state.Grading = grading;
                 grading.value = false;
             }
+            var bloom = __instance.GetSettings<Bloom>();
+            if (hdr && bloom.enabled.value)
+            {
+                __state.Bloom = bloom;
+                __state.Clamp = bloom.clamp.value;
+                __state.Intensity = bloom.intensity.value;
+                bloom.clamp.value = Mathf.Min(bloom.clamp.value, Mathf.LinearToGammaSpace(GlowLimit));
+                bloom.intensity.value = ScaleIntensity(bloom.intensity.value, r.Glow * GlowStrength);
+            }
             if (r.OwnsExposure && exposure.value)
             {
                 __state.Exposure = exposure;
@@ -110,6 +131,9 @@ namespace TSCustomLut
         {
             if (__state.Grading != null) __state.Grading.value = true;
             if (__state.Exposure != null) __state.Exposure.value = true;
+            if (__state.Bloom == null) return;
+            __state.Bloom.clamp.value = __state.Clamp;
+            __state.Bloom.intensity.value = __state.Intensity;
         }
 
         internal static bool IsHdr(RenderTextureFormat format) =>

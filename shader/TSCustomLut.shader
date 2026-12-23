@@ -77,6 +77,14 @@ Shader "Hidden/TSCustomLut/ColorGrading"
             float _ShadowTintNeutralize;
             float _TSCustomLut_WriteLumaInAlpha;   // 1 when PPv2 FXAA (keepAlpha=false) expects luma in .a
 
+            // How much of the difference to middle grey auto exposure corrects
+            #define AUTO_RESPONSE 0.55
+            #define AGX_SCALE 0.65
+            #define AGX_BASE 1.35
+            #define AGX_PUNCHY 1.65
+            #define AGX_BASE_SAT 1.05
+            #define AGX_PUNCHY_SAT 1.15
+
             float3 LinearToSRGBCustom(float3 c)
             {
                 c = max(c, 0.0);
@@ -93,8 +101,8 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                 return lerp(lo, hi, step(0.04045, c));
             }
 
-            // --- AgX (Troy Sobotka / Blender 4.0) ---
-            // Exposure-matched to ACES Filmic, no pre-outset saturation overshoot, full HDR rolloff up to maxEv.
+            // --- AgX ---
+            // Transform by Troy Sobotka. Matrices and curve fit by Benjamin Wrensch (MIT, see THIRD-PARTY-NOTICES.md).
             float3 AgXDefaultContrastApprox(float3 x)
             {
                 float3 x2 = x * x;
@@ -110,8 +118,6 @@ Shader "Hidden/TSCustomLut/ColorGrading"
 
             float3 TonemapAgXEncoded(float3 val, bool punchy)
             {
-                // Pre-scale by 0.72 so AgX mid-gray matches ACES Filmic without clipping HDR highlights
-                val = max(val, 0.0) * 0.72;
                 const float3x3 agxMat = float3x3(
                     0.842479062253094,  0.0784335999999992, 0.0792237451477643,
                     0.0423282422610123, 0.878468636469772,  0.0791661274605434,
@@ -122,26 +128,22 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                     -0.0528968517574562,  1.15190312990417,   -0.0989611768448433,
                     -0.0529716355144438, -0.0980434501171241,  1.15107367264116
                 );
-
                 const float minEv = -12.47393;
                 const float maxEv = 4.026069;
+                const float grey = 0.60606;     // 0.18 on the log scale of the curve
 
-                val = mul(agxMat, val);
-                val = clamp(log2(max(val, 1e-6)), minEv, maxEv);
-                val = (val - minEv) / (maxEv - minEv);
+                // The scale puts the average of a scene at the same brightness as ACES does.
+                val = mul(agxMat, max(val, 0.0) * AGX_SCALE);
+                val = (log2(max(val, 1e-6)) - minEv) / (maxEv - minEv);
+
+                // Contrast turns the log scale around middle grey, before the curve. A power after the curve would
+                // only darken the picture: its slope in the mid-tones stays the same.
+                val = saturate(grey + (val - grey) * (punchy ? AGX_PUNCHY : AGX_BASE));
                 val = saturate(AgXDefaultContrastApprox(val));
-
-                // Apply contrast power inside inset space (slope = 1.0 preserves full HDR rolloff to maxEv)
-                float power = punchy ? 1.38 : 1.22;
-                val = pow(max(val, 1e-6), float3(power, power, power));
-
-                // Apply outset matrix BEFORE saturation look so gamut inset stays intact on bright torches/spells
                 val = saturate(mul(agxMatInv, val));
 
-                float sat = punchy ? 1.28 : 1.12;
                 float luma = dot(val, float3(0.2126, 0.7152, 0.0722));
-                val = saturate(luma + sat * (val - luma));
-                return val;
+                return saturate(luma + (punchy ? AGX_PUNCHY_SAT : AGX_BASE_SAT) * (val - luma));
             }
 
             // --- ACES Filmic (Stephen Hill fitted) ---
@@ -198,6 +200,7 @@ Shader "Hidden/TSCustomLut/ColorGrading"
 
                 float baseKey = isVanilla ? -1.85 : -2.35;
                 float adaptedLogLuma = baseKey;
+                float autoMinEv = 0.0, autoMaxEv = 0.0;
                 if (_AutoExposureEnabled > 0.5 || _TSCustomLut_LocalExposureEnabled > 0.5)
                 {
                     adaptedLogLuma = tex2D(_TSCustomLut_AdaptedLumaTex, float2(0.5, 0.5)).r;
@@ -208,13 +211,19 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                 if (_AutoExposureEnabled > 0.5)
                 {
                     // The response curve damps the meter, not the user compensation in stops.
-                    float autoEv = clamp((baseKey - adaptedLogLuma) * 0.55 + _AutoExposureBias,
-                                         _AutoExposureMinEv, _AutoExposureMaxEv);
-                    totalEv += autoEv;
+                    autoMinEv = _AutoExposureMinEv;
+                    autoMaxEv = _AutoExposureMaxEv;
+                    totalEv += clamp((baseKey - adaptedLogLuma) * AUTO_RESPONSE + _AutoExposureBias, autoMinEv, autoMaxEv);
                 }
 
                 if (_TSCustomLut_LocalExposureEnabled > 0.5)
                 {
+                    // Auto exposure has limits, so a dark scene stays dark and a bright one bright. Without these
+                    // references local exposure would work against the part that nobody corrected: a lit room
+                    // surrounded by darkness turned grey in the middle.
+                    float highReference = max(adaptedLogLuma, baseKey - autoMaxEv / AUTO_RESPONSE);
+                    float shadowReference = min(adaptedLogLuma, baseKey - autoMinEv / AUTO_RESPONSE);
+
                     if (_UseBilateralGrid > 0.5)
                     {
                         float pixLuma = dot(col, float3(0.2126, 0.7152, 0.0722));
@@ -226,22 +235,21 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                         float spatialLogLuma = (gridSample.g >= -12.0 && gridSample.g <= 8.0) ? gridSample.g : baseLogLuma;
 
                         float detailLogLuma = pixLogLuma - baseLogLuma;
-                        float baseDiff = baseLogLuma - adaptedLogLuma;
                         float baseAdjust = 0.0;
 
-                        if (baseDiff < 0.0)
+                        if (baseLogLuma < shadowReference)
                         {
-                            float shadowExcess = max(0.0, -baseDiff - 0.35);
+                            float shadowExcess = max(0.0, shadowReference - baseLogLuma - 0.35);
                             float blackProtect = smoothstep(-9.5, -5.2, baseLogLuma);
                             baseAdjust = clamp(shadowExcess * _LocalShadowLift * 0.65 * blackProtect, 0.0, 1.5);
                         }
-                        else
+                        else if (baseLogLuma > highReference)
                         {
                             // Protect small lights by contrast against their neighborhood.
                             // A broad snow field can be brighter than a torch in absolute units.
                             float spike = max(baseLogLuma, pixLogLuma) - spatialLogLuma;
                             float diffuse = 1.0 - smoothstep(0.55, 1.80, spike);
-                            float highExcess = max(0.0, baseDiff - 0.90);
+                            float highExcess = max(0.0, baseLogLuma - highReference - 0.90);
                             baseAdjust = -min(highExcess * _LocalHighlightCompress * 0.55, 1.1) * diffuse;
                         }
 
@@ -253,16 +261,15 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                         float localLogLuma = tex2D(_TSCustomLut_LocalLumaTex, i.uv).r;
                         float pixLogLuma = clamp(log2(max(dot(col, float3(0.2126, 0.7152, 0.0722)), 1e-4)), -10.0, 6.0);
                         float diffuse = 1.0 - smoothstep(0.55, 1.80, pixLogLuma - localLogLuma);
-                        float diff = localLogLuma - adaptedLogLuma;
-                        if (diff < 0.0)
+                        if (localLogLuma < shadowReference)
                         {
-                            float shadowExcess = max(0.0, -diff - 0.35);
+                            float shadowExcess = max(0.0, shadowReference - localLogLuma - 0.35);
                             float blackProtect = smoothstep(-9.0, -4.8, localLogLuma);
                             totalEv += min(shadowExcess * _LocalShadowLift * 0.50 * blackProtect, 1.15) * diffuse;
                         }
-                        else
+                        else if (localLogLuma > highReference)
                         {
-                            float highExcess = max(0.0, diff - 0.90);
+                            float highExcess = max(0.0, localLogLuma - highReference - 0.90);
                             totalEv -= min(highExcess * _LocalHighlightCompress * 0.50, 1.1) * diffuse;
                         }
                     }
