@@ -1,8 +1,6 @@
 name: Publish Release to Thunderstore
 
 on:
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       tag:
@@ -35,7 +33,7 @@ jobs:
         if: steps.check_token.outputs.has_token == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.event.inputs.tag || github.event.release.tag_name }}
+          TAG: ${{ inputs.tag }}
         run: |
           mkdir -p release-assets
           gh release download "$TAG" --pattern "*.zip" --dir release-assets
