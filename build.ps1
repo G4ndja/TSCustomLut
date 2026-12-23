@@ -18,7 +18,7 @@ $Bundle = Join-Path $Root 'shader\tslut.bundle'
 $Stamp = "$Bundle.sha256"
 $Shaders = 'TSCustomLut.shader', 'TSCustomLutHistogram.compute', 'TSCustomLutBilateral.compute'
 # The renderer without the parts that need the game. Tests run exactly this code.
-$Core = 'LutState.cs', 'LutLoader.cs', 'LutRenderer.cs', 'HdrPipeline.cs', 'AmbientNeutralizer.cs', 'TsUi.cs', 'LutWindow.cs'
+$Core = 'LutState.cs', 'LutLook.cs', 'LutLoader.cs', 'LutRenderer.cs', 'HdrPipeline.cs', 'AmbientNeutralizer.cs', 'TsUi.cs', 'LutWindow.cs'
 
 # 1. One version everywhere
 $Manifest = Get-Content -LiteralPath $ManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json

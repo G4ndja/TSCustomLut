@@ -29,7 +29,7 @@ TSCustomLut changes the light and colors of TaleSpire on your screen. Sunlit sno
 - **Exposure like the eye.** The picture gets brighter in dark places and darker in bright ones. Local exposure also lifts deep shadows and softens large bright areas, such as snow.
 - **Darker rooms.** Less daylight gets into houses and dungeons, while torches stay bright. With TSVoxelGI this turns itself off, because that mod already does it.
 - **Neutral shadows.** Removes the blue-green tint from stone and wood in the shade.
-- **3D LUTs.** Five ready-made color styles, and you can add your own.
+- **3D LUTs.** Four ready-made looks. **Film** suits any board and calms the bright green of the grass. **Golden Hour** is for sunsets and taverns, **Moonlight** for nights with warm windows, **Grim** for dungeons and war. You can also add your own.
 - **Only on your screen.** Nobody else needs the mod, and nothing is sent to them.
 
 ### Controls
@@ -60,7 +60,7 @@ TSCustomLut меняет свет и цвета TaleSpire на вашем экр
 - **Экспозиция, как у глаза.** В тёмных местах картинка становится светлее, в ярких темнее. Локальная экспозиция ещё и высветляет глубокие тени и приглушает большие светлые участки, например снег.
 - **Тёмные помещения.** В дома и подземелья попадает меньше дневного света, а факелы остаются яркими. Вместе с TSVoxelGI это отключается само, потому что тот мод уже это делает.
 - **Нейтральные тени.** Убирает сине-зелёный оттенок с камня и дерева в тени.
-- **3D LUT.** Пять готовых цветовых стилей, и можно добавить свои.
+- **3D LUT.** Четыре готовых стиля. **Плёнка** подходит любой доске и приглушает кислотную зелень травы. **Золотой час** для закатов и таверн, **Лунная ночь** для ночи с тёплыми окнами, **Мрачные земли** для подземелий и войны. Можно добавить и свои.
 - **Только на вашем экране.** Другим игрокам мод не нужен, и им ничего не передаётся.
 
 ### Управление

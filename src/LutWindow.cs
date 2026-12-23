@@ -332,7 +332,7 @@ namespace TSCustomLut
             {
                 _listedVersion = _loader.Version;
                 _luts.Clear();
-                foreach (var entry in _loader.Entries) _luts.Add(entry.Label ?? T("No LUT", "Без LUT"));
+                foreach (var entry in _loader.Entries) _luts.Add(entry.Label == null ? T("No LUT", "Без LUT") : T(entry.Label, entry.LabelRussian));
                 _listedRussian = _state.Russian;
                 _listedScale = _ui.Scale;
                 _lutNoteOf = null;

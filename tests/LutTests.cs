@@ -37,6 +37,8 @@ public static class LutTests
                 LitRoomInTheDark(rig);
                 LocalExposureStillWorks(rig);
                 Curves(rig);
+                Contrast(rig);
+                BuiltInLooks();
                 FireGlow(rig);
                 Rooms(rig);
                 NothingLeftBehind(rig);
@@ -196,6 +198,10 @@ public static class LutTests
         }
     }
 
+    // The complete RRT and ODT_RGBmonitor_100nits_dim of ACES 1.0.3, as in the post processing package, from 4 stops below
+    // to 6 stops above middle grey.
+    private static readonly float[] AcesReference = { 4.0f, 12.6f, 28.6f, 53.3f, 90.8f, 140.3f, 190.0f, 221.2f, 238.3f, 248.1f, 253.4f };
+
     /// <summary>Brightness of a grey scale from 8 stops below to 6 stops above middle grey.</summary>
     private static void Curves(Rig rig)
     {
@@ -215,11 +221,77 @@ public static class LutTests
             Check(curve[0].y < 3f && curve[Steps - 1].y > 250f, $"{mode} goes from {curve[0].y:F0} to {curve[Steps - 1].y:F0}");
             steepest[mode] = Enumerable.Range(2, Steps - 4).Max(i => curve[i + 2].y - curve[i - 2].y);
             grey[mode] = curve[32].y;
+            if (mode == TonemapperMode.ACESFilmic)
+                for (int ev = 0; ev < AcesReference.Length; ++ev)
+                    Check(Mathf.Abs(curve[(ev + 4) * 4].y - AcesReference[ev]) < 2.5f, $"ACES at {ev - 4} stops: {curve[(ev + 4) * 4].y:F1}, the reference has {AcesReference[ev]}");
             Debug.Log($"LUTTEST {mode}: middle grey {grey[mode]:F0}, steepest {steepest[mode]:F0} per stop");
         }
         Check(steepest[TonemapperMode.AgXBase] > 38f, "AgX is flat");
         Check(steepest[TonemapperMode.AgXPunchy] > steepest[TonemapperMode.AgXBase] + 5f, "AgX Punchy has no more contrast than AgX");
         foreach (var mode in HdrModes) Check(Mathf.Abs(grey[mode] - grey[TonemapperMode.ACESFilmic]) < 15f, $"{mode} has another brightness than ACES");
+    }
+
+    /// <summary>The slider used to cut off everything dark: at 1.2 half of a dark tavern was pure black.</summary>
+    private static void Contrast(Rig rig)
+    {
+        const int Steps = 40;
+        rig.Clear(0f);
+        for (int i = 0; i < Steps; ++i) rig.Quad(i / (float)Steps, 0f, 1f / Steps, 1f, Vector3.one * 0.18f * Mathf.Pow(2f, i * 0.2f - 4f));
+        foreach (var mode in new[] { TonemapperMode.ACESFilmic, TonemapperMode.AgXPunchy, TonemapperMode.Vanilla })
+        {
+            float[] Curve(float contrast)
+            {
+                var state = rig.Plain(mode);
+                state.Glow = 0f;
+                state.Contrast = contrast;
+                var pixels = rig.Render();
+                return Enumerable.Range(0, Steps).Select(i => Enumerable.Range(10, 80).Average(y => rig.At(pixels, (i + 0.5f) / Steps, y * 0.01f).y)).ToArray();
+            }
+
+            var normal = Curve(1f);
+            foreach (float contrast in new[] { 0.6f, 1.2f, 1.8f })
+            {
+                var changed = Curve(contrast);
+                for (int i = 0; i < Steps; ++i)
+                {
+                    if (normal[i] > 20f && normal[i] < 235f) Check(changed[i] > 2f && changed[i] < 253.5f, $"{mode}, contrast {contrast}: {normal[i]:F0} is cut off to {changed[i]:F0}");
+                    if (Mathf.Abs(normal[i] - 97f) < 8f) Check(Mathf.Abs(changed[i] - normal[i]) < 10f, $"{mode}, contrast {contrast} moves middle grey from {normal[i]:F0} to {changed[i]:F0}");
+                    if (i > 0) Check(changed[i] >= changed[i - 1] - 0.4f, $"{mode}, contrast {contrast} is not monotonic");
+                }
+                int dark = Array.FindIndex(normal, v => v > 40f), bright = Array.FindIndex(normal, v => v > 180f);
+                float ratio = (changed[bright] - changed[dark]) / (normal[bright] - normal[dark]);
+                Check(contrast > 1f ? ratio > 1.04f : ratio < 0.9f, $"{mode}, contrast {contrast} changes the range by {ratio:F2}");
+            }
+        }
+    }
+
+    /// <summary>What makes a look usable: black, white and order stay, nothing jumps, fire stays warm.</summary>
+    private static void BuiltInLooks()
+    {
+        const int N = LutLook.Size;
+        foreach (var look in LutLook.All)
+        {
+            Color black = look.Apply(0f, 0f, 0f), white = look.Apply(1f, 1f, 1f);
+            Check(black.maxColorComponent < 0.002f, $"{look.Name}: black is {black}");
+            Check(Mathf.Min(white.r, white.g, white.b) > 0.995f, $"{look.Name}: white is {white}");
+            var colors = new Vector3[N * N * N];
+            for (int i = 0; i < colors.Length; ++i)
+            {
+                Color c = look.Apply(i % N / (N - 1f), i / N % N / (N - 1f), i / (N * N) / (N - 1f));
+                colors[i] = new Vector3(c.r, c.g, c.b);
+                if (i % N > 0) Check((colors[i] - colors[i - 1]).magnitude < 0.14f, $"{look.Name} jumps between {colors[i - 1]} and {colors[i]}");
+                if (i / N % N > 0) Check((colors[i] - colors[i - N]).magnitude < 0.14f, $"{look.Name} jumps between {colors[i - N]} and {colors[i]}");
+                if (i >= N * N) Check((colors[i] - colors[i - N * N]).magnitude < 0.14f, $"{look.Name} jumps between {colors[i - N * N]} and {colors[i]}");
+            }
+            for (int i = 1; i < 256; ++i)
+            {
+                Color a = look.Apply((i - 1) / 255f, (i - 1) / 255f, (i - 1) / 255f), b = look.Apply(i / 255f, i / 255f, i / 255f);
+                Check(b.linear.grayscale > a.linear.grayscale - 1e-5f, $"{look.Name}: grey {i} is darker than grey {i - 1}");
+            }
+            Color middle = look.Apply(0.38f, 0.38f, 0.38f), fire = look.Apply(1f, 0.6f, 0.2f);
+            Check(Mathf.Abs(middle.grayscale - 0.38f) < 0.035f, $"{look.Name} changes the brightness of middle grey to {middle.grayscale:F2}");
+            Check(fire.r - fire.b > 0.45f && Mathf.Abs(Hue(new Vector3(fire.r, fire.g, fire.b) * 255f) - 30f) < 12f, $"{look.Name}: fire turns {fire}");
+        }
     }
 
     private static float Hue(Vector3 c)
@@ -351,7 +423,7 @@ public static class LutTests
 
         using (var loader = new LutLoader(dir, null, new ManualLogSource("luts")))
         {
-            Check(loader.Entries.Count == 6 + Looks.Length * 11 + 5, $"{loader.Entries.Count} LUTs in the list");
+            Check(loader.Entries.Count == 1 + LutLook.All.Length + Looks.Length * 11 + 5, $"{loader.Entries.Count} LUTs in the list");
             Check(loader.Entries.All(e => e.Texture == null), "Files are read before somebody selects them");
             foreach (var entry in loader.Entries.ToArray())
             {

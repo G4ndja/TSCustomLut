@@ -173,6 +173,17 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                 return saturate(color);
             }
 
+            // An S-curve around middle grey as the tonemappers show it. A straight line would cut off dark and bright
+            // colors: at 1.2 half of a dark tavern turned pure black.
+            float3 ApplyContrast(float3 srgb, float contrast)
+            {
+                const float pivot = 0.38, k = pivot / (1.0 - pivot);
+                srgb = saturate(srgb);
+                float3 up = pow(max(srgb, 1e-6), contrast);
+                float3 down = pow(max((1.0 - srgb) * k, 1e-6), contrast) / k;
+                return up / (up + down);
+            }
+
             float3 ApplyWhiteBalance(float3 c, float temp, float tint)
             {
                 float3 wb = max(float3(
@@ -321,7 +332,7 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                     if (needPostGrade)
                     {
                         if (abs(_Contrast - 1.0) > 0.001)
-                            srgb = saturate((srgb - 0.5) * _Contrast + 0.5);
+                            srgb = ApplyContrast(srgb, _Contrast);
                         if (abs(_Saturation - 1.0) > 0.001)
                         {
                             float luma = dot(srgb, float3(0.2126, 0.7152, 0.0722));
@@ -351,7 +362,7 @@ Shader "Hidden/TSCustomLut/ColorGrading"
                     {
                         float3 srgb = LinearToSRGBCustom(col);
                         if (abs(_Contrast - 1.0) > 0.001)
-                            srgb = saturate((srgb - 0.5) * _Contrast + 0.5);
+                            srgb = ApplyContrast(srgb, _Contrast);
                         if (abs(_Saturation - 1.0) > 0.001)
                         {
                             float luma = dot(srgb, float3(0.2126, 0.7152, 0.0722));

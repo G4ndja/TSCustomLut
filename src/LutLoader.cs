@@ -13,7 +13,8 @@ namespace TSCustomLut
         public string Name;             // saved in the settings
         public string Label;            // shown in the window, null for "no LUT"
         public string FilePath;
-        public Func<float, float, float, Color> Colors;     // built-in LUTs
+        public string LabelRussian;     // only for the LUTs of the mod
+        public LutLook Look;
         public bool Failed;
         public int Size;
         public Vector3 DomainMin = Vector3.zero;
@@ -50,12 +51,12 @@ namespace TSCustomLut
             {
                 Directory.CreateDirectory(_lutDir);
                 string readme = Path.Combine(_lutDir, "README.txt");
-                if (!File.Exists(readme))
+                if (!File.Exists(readme) || File.ReadAllText(readme).Contains("press 'Reload'"))   // up to 1.0.1 the key had another name
                 {
                     File.WriteAllText(readme,
                         "Drop custom 3D LUT files (.cube) or 2D LUT PNGs (256x16, 1024x32, 64x64, 512x512) here.\r\n" +
                         "This folder lives under BepInEx\\config\\TSCustomLut\\LUTs so your LUTs survive mod updates.\r\n" +
-                        "Then press 'Reload' in the TSCustomLut menu (F4).\r\n");
+                        "Then open 3D LUT in the TSCustomLut menu (F4) and press 'Find new files'.\r\n");
                 }
             }
             catch (Exception ex)
@@ -107,52 +108,9 @@ namespace TSCustomLut
             Version++;
             _entries.Add(new LutEntry { Name = LutState.NoLut });
 
-            AddBuiltIn("Dark Fantasy", (r, g, b) =>
-            {
-                float l = r * 0.2126f + g * 0.7152f + b * 0.0722f;
-                r = Mathf.Lerp(l, r, 0.85f);
-                g = Mathf.Lerp(l, g, 0.85f);
-                b = Mathf.Lerp(l, b, 0.90f);
-                r = Mathf.Pow(Mathf.Clamp01(r), 1.08f) * 1.02f;
-                g = Mathf.Pow(Mathf.Clamp01(g), 1.10f) * 0.99f;
-                b = Mathf.Pow(Mathf.Clamp01(b), 1.04f) * 1.04f + 0.015f * (1f - l);
-                return new Color(Mathf.Clamp01(r), Mathf.Clamp01(g), Mathf.Clamp01(b), 1f);
-            });
-
-            AddBuiltIn("Warm Candlelight", (r, g, b) =>
-            {
-                r = Mathf.Clamp01(Mathf.Pow(r, 0.94f) * 1.07f);
-                g = Mathf.Clamp01(Mathf.Pow(g, 1.00f) * 1.01f);
-                b = Mathf.Clamp01(Mathf.Pow(b, 1.12f) * 0.88f);
-                return new Color(r, g, b, 1f);
-            });
-
-            AddBuiltIn("Cold North", (r, g, b) =>
-            {
-                float l = r * 0.2126f + g * 0.7152f + b * 0.0722f;
-                r = Mathf.Clamp01(Mathf.Lerp(l, r, 0.82f) * 0.91f);
-                g = Mathf.Clamp01(Mathf.Lerp(l, g, 0.88f) * 0.99f);
-                b = Mathf.Clamp01(Mathf.Lerp(l, b, 0.96f) * 1.09f + 0.02f * (1f - l));
-                return new Color(r, g, b, 1f);
-            });
-
-            AddBuiltIn("Cinematic Teal & Orange", (r, g, b) =>
-            {
-                float l = r * 0.2126f + g * 0.7152f + b * 0.0722f;
-                float shadow = Mathf.Clamp01(1f - l * 1.6f);
-                float high = Mathf.Clamp01((l - 0.35f) * 1.5f);
-                r = Mathf.Clamp01(r - 0.05f * shadow + 0.08f * high);
-                g = Mathf.Clamp01(g + 0.02f * shadow + 0.02f * high);
-                b = Mathf.Clamp01(b + 0.08f * shadow - 0.07f * high);
-                return new Color(r, g, b, 1f);
-            });
-
-            AddBuiltIn("Noir", (r, g, b) =>
-            {
-                float l = r * 0.299f + g * 0.587f + b * 0.114f;
-                l = Mathf.Clamp01((l - 0.5f) * 1.25f + 0.5f);
-                return new Color(l, l, l, 1f);
-            });
+            // The prefix is saved in the settings, so a file with the same name is not mistaken for it.
+            foreach (var look in LutLook.All)
+                _entries.Add(new LutEntry { Name = "[Built-in] " + look.Name, Label = look.Name, LabelRussian = look.Russian, Look = look });
 
             var files = new List<string>();
             try
@@ -169,7 +127,7 @@ namespace TSCustomLut
                 string baseName = Path.GetFileNameWithoutExtension(file), name = baseName;
                 for (int n = 1; _entries.Exists(e => string.Equals(e.Name, name, StringComparison.OrdinalIgnoreCase)); n++)
                     name = n == 1 ? $"{baseName} ({ext})" : $"{baseName} ({ext} #{n})";
-                _entries.Add(new LutEntry { Name = name, Label = name, FilePath = file });
+                _entries.Add(new LutEntry { Name = name, Label = name, LabelRussian = name, FilePath = file });
             }
         }
 
@@ -180,8 +138,8 @@ namespace TSCustomLut
             if (entry.Texture != null || entry.Failed || entry == _entries[0]) return entry;
             try
             {
-                if (entry.Colors != null)
-                    entry.Texture = BuildProceduralLut(entry.Size = 16, entry.Colors);
+                if (entry.Look != null)
+                    entry.Texture = BuildLook(entry.Look, entry.Size = LutLook.Size);
                 else if (entry.FilePath.EndsWith(".cube", StringComparison.OrdinalIgnoreCase))
                     entry.Texture = LoadCube(entry.FilePath, _log, out entry.Size, out entry.DomainMin, out entry.DomainMax);
                 else
@@ -196,11 +154,7 @@ namespace TSCustomLut
             return entry;
         }
 
-        // The prefix is part of the saved setting, so it stays in the name.
-        private void AddBuiltIn(string label, Func<float, float, float, Color> colors) =>
-            _entries.Add(new LutEntry { Name = "[Built-in] " + label, Label = label, Colors = colors });
-
-        private static Texture3D BuildProceduralLut(int size, Func<float, float, float, Color> fn)
+        private static Texture3D BuildLook(LutLook look, int size)
         {
             var colors = new Color[size * size * size];
             float inv = 1f / (size - 1);
@@ -212,11 +166,11 @@ namespace TSCustomLut
                 {
                     float gf = g * inv;
                     for (int r = 0; r < size; r++)
-                        colors[idx++] = fn(r * inv, gf, bf);
+                        colors[idx++] = look.Apply(r * inv, gf, bf);
                 }
             }
 
-            var tex = new Texture3D(size, size, size, TextureFormat.RGBA32, false)
+            var tex = new Texture3D(size, size, size, TextureFormat.RGBAHalf, false)
             {
                 wrapMode = TextureWrapMode.Clamp,
                 filterMode = FilterMode.Bilinear,

@@ -5,7 +5,7 @@ schemaVersion = "0.0.1"
 namespace = "TSModding"
 name = "TSCustomLut"
 versionNumber = "1.1.0"
-description = "Vibecoded colors and light for TaleSpire: film-like ACES and AgX, exposure that adapts like the eye, neutral shadows, darker rooms, and your own 3D LUTs. EN/RU UI."
+description = "Vibecoded colors and light for TaleSpire: film-like ACES and AgX, exposure that adapts like the eye, neutral shadows, darker rooms, four LUT looks and your own LUTs. EN/RU UI."
 websiteUrl = "https://github.com/G4ndja/TSCustomLut"
 containsNsfwContent = false
 

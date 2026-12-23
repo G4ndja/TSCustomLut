@@ -229,16 +229,16 @@ public static class UiTests
             Check(state.Glow == 3f, $"Glow {state.Glow}");
             rig.Click(100, ColorRow);
 
-            // The list of LUTs: 0 is "No LUT", then 5 built in, then the files.
+            // The list of LUTs: 0 is "No LUT", then 4 of the mod, then the files.
             rig.Click(100, LutRow);
             float list = 508 + 4;
             rig.Click(100, list + 2 + 26 * 2.5f);
-            Check(state.SelectedLutName == "[Built-in] Warm Candlelight", $"The third row selects {state.SelectedLutName}");
+            Check(state.SelectedLutName == "[Built-in] Golden Hour", $"The third row selects {state.SelectedLutName}");
             rig.Move(100, list + 60);
             for (int i = 0; i < 3; ++i) rig.Send(EventType.ScrollWheel, wheel: 3f);
             rig.Frames(30);
             rig.Click(100, list + 2 + 26 * 3.5f);
-            Check(state.SelectedLutName == "Bleach Bypass", $"After scrolling three rows: {state.SelectedLutName}");
+            Check(state.SelectedLutName.StartsWith("Film Stock"), $"After scrolling three rows: {state.SelectedLutName}");
             rig.Down(16 + 312 - 7, list + 20);
             rig.Drag(16 + 312 - 7, list + 300);
             rig.Up();

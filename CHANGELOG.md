@@ -2,19 +2,19 @@
 
 ### English
 
-- The menu is new: larger sliders with even steps, switches, and fine settings that open only when you need them.
-- AgX and AgX Punchy now have real contrast. Before, Punchy was mostly just darker.
+- The menu is new: larger sliders with even steps, switches, and fine settings that open only when you need them. Esc closes it without opening the game menu.
+- Four new LUTs replace the old five: Film, Golden Hour, Moonlight and Grim. If you used an old one, pick a new one in the menu.
+- AgX and AgX Punchy now have real contrast, and the Contrast slider no longer turns shadows into solid black.
 - Torches and campfires glow warm instead of red. **Glow around lights** sets how strong the glow is.
-- A lit room no longer gets a dark spot in the middle when everything around it is dark, and rooms no longer get dark twice together with TSVoxelGI.
-- Esc closes the menu without opening the game menu, and the colors stay while the game reconnects.
+- A lit room no longer gets a dark spot in the middle when everything around it is dark, and rooms no longer get dark twice together with TSVoxelGI. Colors also stay while the game reconnects.
 
 ### Русский
 
-- Меню новое: крупные ползунки с ровными шагами, переключатели, а тонкие настройки открываются только по необходимости.
-- У AgX и AgX Punchy появился настоящий контраст. Раньше Punchy в основном просто темнил.
+- Меню новое: крупные ползунки с ровными шагами, переключатели, а тонкие настройки открываются только по необходимости. Esc закрывает его и не открывает меню игры.
+- Вместо пяти старых LUT появились четыре новых: «Плёнка», «Золотой час», «Лунная ночь» и «Мрачные земли». Если вы пользовались старым, выберите в меню новый.
+- У AgX и AgX Punchy появился настоящий контраст, а ползунок «Контраст» больше не заливает тени сплошным чёрным.
 - Факелы и костры светятся тёплым, а не красным. Силу свечения задаёт ползунок **Свечение огней**.
-- В освещённой комнате больше нет тёмного пятна посередине, когда вокруг темно. Вместе с TSVoxelGI комнаты больше не темнеют дважды.
-- Esc закрывает меню и не открывает меню игры, а при переподключении к игре цвета не пропадают.
+- В освещённой комнате больше нет тёмного пятна посередине, когда вокруг темно, а вместе с TSVoxelGI комнаты не темнеют дважды. При переподключении к игре цвета тоже не пропадают.
 
 ## v1.0.1
 
