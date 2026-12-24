@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to publish (e.g. v1.0.0)"
+        description: "Release tag to publish (e.g. v1.1.0)"
         required: true
         type: string
 
@@ -12,6 +12,8 @@ jobs:
   publish:
     name: Upload ZIP to Thunderstore
     runs-on: ubuntu-latest
+    permissions:
+      contents: write   # to read a draft release
     steps:
       - name: Check Thunderstore Token
         id: check_token

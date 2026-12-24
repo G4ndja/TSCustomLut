@@ -4,10 +4,17 @@
 
 | Before / До | After / После |
 | :---: | :---: |
-| ![Lanterns along the market street, without the mod](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/before_lanterns.jpg) | ![Lanterns along the market street, with TSCustomLut](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/after_lanterns.jpg) |
-| ![Sunlight on the waterfront, without the mod](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/before_waterfront.jpg) | ![Sunlight on the waterfront, with TSCustomLut](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/after_waterfront.jpg) |
-| ![Harbor house in the shade, without the mod](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/before_harbor_house.jpg) | ![Harbor house in the shade, with TSCustomLut](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/after_harbor_house.jpg) |
-| ![Snowy harbor at night, without the mod](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/before_winter_harbor.jpg) | ![Snowy harbor at night, with TSCustomLut](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/after_winter_harbor.jpg) |
+| ![Market street with lanterns in the shade, without the mod](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/before_market_street.jpg) | ![Market street with lanterns in the shade, with TSCustomLut](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/after_market_street.jpg) |
+| ![Big house on a sunny square, without the mod](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/before_square.jpg) | ![Big house on a sunny square, with TSCustomLut](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/after_square.jpg) |
+| ![Harbor at night from above, without the mod](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/before_night_harbor.jpg) | ![Harbor at night from above, with TSCustomLut](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/after_night_harbor.jpg) |
+
+It looks even better together with [TSVoxelGI](https://thunderstore.io/c/talespire/p/TSModding/TSVoxelGI/). There the sunlit sand lights up the wall in the shade.
+
+Ещё красивее вместе с [TSVoxelGI](https://thunderstore.io/c/talespire/p/TSModding/TSVoxelGI/). С ним освещённый солнцем песок подсвечивает стену в тени.
+
+| Without mods / Без модов | TSCustomLut | TSCustomLut + TSVoxelGI |
+| :---: | :---: | :---: |
+| ![Arena stands in the shade, without mods](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/arena_before.jpg) | ![Arena stands in the shade, with TSCustomLut](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/arena_customlut.jpg) | ![Arena stands in the shade, with TSCustomLut and TSVoxelGI](https://raw.githubusercontent.com/G4ndja/TSCustomLut/main/docs/arena_customlut_voxelgi.jpg) |
 
 **I recommend using this mod with my other mods!**
 
